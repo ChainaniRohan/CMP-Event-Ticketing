@@ -1,0 +1,65 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: #FAF8F4;
+    color: #202020;
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, .font-display {
+    font-family: 'Playfair Display', Georgia, serif;
+  }
+}
+
+@layer components {
+  .cmp-card {
+    @apply bg-white rounded-2xl border border-champagne/30 shadow-card;
+  }
+
+  .cmp-input {
+    @apply w-full rounded-xl border border-stone-300 bg-white px-4 py-3.5 text-base text-charcoal placeholder:text-stone-400 transition-colors focus:border-burgundy focus:outline-none focus:ring-2 focus:ring-burgundy/20;
+  }
+
+  .cmp-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-burgundy px-6 py-3.5 text-base font-semibold text-warmwhite shadow-sm transition-all hover:bg-burgundy-dark active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 min-h-[52px];
+  }
+
+  .cmp-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-stone-300 bg-white px-5 py-3.5 text-base font-semibold text-charcoal transition-all hover:bg-lightgrey active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 min-h-[52px];
+  }
+
+  .cmp-btn-gold {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-champagne px-5 py-3.5 text-base font-bold text-charcoal transition-all hover:bg-champagne-dark active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 min-h-[52px];
+  }
+}
+
+/* Clean print layout for Front Office ticket printing */
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-ticket {
+    box-shadow: none !important;
+    border: 2px solid #D6B56D !important;
+    margin: 0 auto !important;
+    max-width: 520px !important;
+    page-break-inside: avoid;
+  }
+}
+
+/* Ensure html5-qrcode video fits cleanly inside rounded mobile container */
+#cmp-qr-reader video {
+  width: 100% !important;
+  height: auto !important;
+  border-radius: 0.75rem;
+  object-fit: cover;
+}

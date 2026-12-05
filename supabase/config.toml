@@ -1,0 +1,13 @@
+project_id = "hotel-cm-park-new-year-bash-2027"
+
+[functions.verify-access]
+verify_jwt = false
+
+[functions.create-booking]
+verify_jwt = false
+
+[functions.verify-ticket]
+verify_jwt = false
+
+[functions.redeem-ticket]
+verify_jwt = false

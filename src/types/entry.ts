@@ -63,6 +63,9 @@ export interface DashboardStats {
   total_booking_value: number;
   outstanding_balance: number;
   bookings_with_total_value: number;
+  cancelled_booking_value?: number;
+  cancelled_collected?: number;
+  refund_due?: number;
 }
 
 export interface DashboardOverview {

@@ -9,6 +9,7 @@ import {
   UserX,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { ResetEventDataPanel } from '../components/ResetEventDataPanel';
 import { StaffAccessGate } from '../components/StaffAccessGate';
 import { APP_CONFIG } from '../lib/config';
 import { authService, ROLE_PERMISSIONS } from '../services/authService';
@@ -317,6 +318,8 @@ export function StaffManagementPage() {
               </ul>
             )}
           </section>
+
+          <ResetEventDataPanel onResetComplete={() => void loadData()} />
         </div>
       )}
     </main>

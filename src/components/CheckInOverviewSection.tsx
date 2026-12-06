@@ -309,7 +309,7 @@ export function CheckInOverviewSection({
             <div className="mt-4 grid grid-cols-2 gap-3 border-t border-stone-200 pt-4 sm:grid-cols-5">
               <div>
                 <p className="text-[11px] font-bold uppercase text-charcoal-muted">
-                  Booking Value
+                  Active Booking Value
                 </p>
                 <p className="mt-0.5 text-sm font-extrabold text-charcoal" data-testid="stat-booking-value">
                   {stats.bookings_with_total_value > 0
@@ -327,15 +327,15 @@ export function CheckInOverviewSection({
               </div>
               <div>
                 <p className="text-[11px] font-bold uppercase text-charcoal-muted">
-                  Received
+                  Active Collected
                 </p>
-                <p className="mt-0.5 text-sm font-extrabold text-emerald-700">
+                <p className="mt-0.5 text-sm font-extrabold text-emerald-700" data-testid="stat-active-collected">
                   {formatINR(stats.amount_received)}
                 </p>
               </div>
               <div>
                 <p className="text-[11px] font-bold uppercase text-charcoal-muted">
-                  Outstanding
+                  Active Outstanding
                 </p>
                 <p className="mt-0.5 text-sm font-extrabold text-amber-700" data-testid="stat-outstanding-balance">
                   {stats.bookings_with_total_value > 0
@@ -347,12 +347,60 @@ export function CheckInOverviewSection({
                 <p className="text-[11px] font-bold uppercase text-charcoal-muted">
                   Refunded
                 </p>
-                <p className="mt-0.5 text-sm font-extrabold text-rose-700">
+                <p className="mt-0.5 text-sm font-extrabold text-rose-700" data-testid="stat-refunded">
                   {formatINR(stats.refunded_amount)}
                 </p>
               </div>
             </div>
           )}
+
+          {showFullManagementMetrics &&
+            (stats.cancelled_bookings > 0 ||
+              (stats.refund_due ?? 0) > 0 ||
+              stats.refunded_amount > 0) && (
+              <div
+                data-testid="cancelled-financial-summary"
+                className="mt-3 grid grid-cols-2 gap-3 rounded-xl border border-rose-200 bg-rose-50/50 p-3 text-xs sm:grid-cols-4"
+              >
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-rose-900">
+                    Cancelled Bookings
+                  </p>
+                  <p className="mt-0.5 font-extrabold text-rose-800">
+                    {stats.cancelled_bookings} (Orig: {formatINR(stats.cancelled_booking_value ?? 0)})
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-rose-900">
+                    Collected Before Cancel
+                  </p>
+                  <p className="mt-0.5 font-extrabold text-charcoal">
+                    {formatINR(stats.cancelled_collected ?? 0)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-rose-900">
+                    Refunded
+                  </p>
+                  <p className="mt-0.5 font-extrabold text-emerald-700">
+                    {formatINR(stats.refunded_amount)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-rose-900">
+                    Refund Due
+                  </p>
+                  <p
+                    data-testid="stat-refund-due"
+                    className={`mt-0.5 font-extrabold ${
+                      (stats.refund_due ?? 0) > 0 ? 'text-amber-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {formatINR(stats.refund_due ?? 0)}
+                  </p>
+                </div>
+              </div>
+            )}
         </div>
 
         {showRecentLogs && (

@@ -11,6 +11,7 @@ import {
   formatDateTime,
   formatINR,
   getBookingCheckInStatus,
+  getPaymentFinancials,
   resolveMealPreference,
 } from '../utils/formatters';
 
@@ -22,6 +23,7 @@ type ReportTab =
   | 'partial_checkins'
   | 'veg_nonveg'
   | 'payments'
+  | 'cancelled_refunds'
   | 'leads';
 
 function escapeCsvCell(value: unknown): string {
@@ -102,6 +104,13 @@ export function ReportsPage() {
     () => bookings.filter((b) => (b.booking_status ?? 'Confirmed') !== 'Cancelled'),
     [bookings]
   );
+
+  const cancelledBookings = useMemo(
+    () => bookings.filter((b) => (b.booking_status ?? 'Confirmed') === 'Cancelled'),
+    [bookings]
+  );
+
+  const paymentTransactions = data?.payment_transactions ?? [];
 
   const eventWiseRows = useMemo(() => {
     return events.map((ev, index) => {
@@ -211,12 +220,50 @@ export function ReportsPage() {
       return;
     }
 
+    if (activeTab === 'cancelled_refunds') {
+      downloadCsvFile(
+        `hotel-cm-park-cancelled-refunds-${dateStamp}.csv`,
+        [
+          'Booking ID',
+          'Guest Name',
+          'Mobile',
+          'Event',
+          'Original Booking Value (INR)',
+          'Collected Before Cancel (INR)',
+          'Refunded (INR)',
+          'Refund Due (INR)',
+          'Payment Status',
+          'Cancellation Reason',
+          'Cancelled By',
+          'Cancelled At',
+        ],
+        cancelledBookings.map((b) => {
+          const fin = getPaymentFinancials(b);
+          return [
+            b.booking_id,
+            b.customer_name,
+            b.mobile,
+            (b.event_id ? eventNameMap.get(b.event_id) : events[0]?.name) ?? 'New Year Bash 2027',
+            fin.totalValue ?? '',
+            fin.received,
+            fin.refunded,
+            fin.refundDue,
+            b.payment_status,
+            b.cancellation_reason ?? 'Cancelled by management',
+            b.cancelled_by_name ?? 'Staff',
+            formatDateTime(b.cancelled_at ?? b.updated_at),
+          ];
+        })
+      );
+      return;
+    }
+
     const sourceList =
       activeTab === 'pending_guests'
         ? pendingGuestsBookings
         : activeTab === 'partial_checkins'
         ? partialCheckinBookings
-        : bookings;
+        : activeBookings;
 
     downloadCsvFile(
       `hotel-cm-park-${activeTab}-${dateStamp}.csv`,
@@ -232,26 +279,33 @@ export function ReportsPage() {
         'Check-in Status',
         'Meal Preference',
         'Payment Status',
-        'Amount Received (INR)',
-        'Refunded (INR)',
+        'Original Value (INR)',
+        'Discount (INR)',
+        'Active Collected (INR)',
+        'Active Outstanding (INR)',
         'Created At',
       ],
-      sourceList.map((b) => [
-        b.booking_id,
-        b.customer_name,
-        b.mobile,
-        (b.event_id ? eventNameMap.get(b.event_id) : events[0]?.name) ?? 'New Year Bash 2027',
-        b.booking_status ?? 'Confirmed',
-        b.total_tickets,
-        b.admitted_tickets,
-        Math.max(0, b.total_tickets - b.admitted_tickets),
-        getBookingCheckInStatus(b),
-        resolveMealPreference(b) ?? 'Not Specified',
-        b.payment_status,
-        b.amount_received,
-        b.refunded_amount ?? 0,
-        formatDateTime(b.created_at),
-      ])
+      sourceList.map((b) => {
+        const fin = getPaymentFinancials(b);
+        return [
+          b.booking_id,
+          b.customer_name,
+          b.mobile,
+          (b.event_id ? eventNameMap.get(b.event_id) : events[0]?.name) ?? 'New Year Bash 2027',
+          b.booking_status ?? 'Confirmed',
+          b.total_tickets,
+          b.admitted_tickets,
+          Math.max(0, b.total_tickets - b.admitted_tickets),
+          getBookingCheckInStatus(b),
+          resolveMealPreference(b) ?? 'Not Specified',
+          b.payment_status,
+          fin.totalValue ?? '',
+          fin.discount,
+          fin.received,
+          fin.remainingBalance ?? '',
+          formatDateTime(b.created_at),
+        ];
+      })
     );
   };
 
@@ -363,7 +417,8 @@ export function ReportsPage() {
             ['pending_guests', 'Pending Guests'],
             ['partial_checkins', 'Partial Check-ins'],
             ['veg_nonveg', 'Veg / Non-Veg Report'],
-            ['payments', 'Payment Report'],
+            ['payments', 'Active Payment Report'],
+            ['cancelled_refunds', `Cancelled & Refunds (${cancelledBookings.length})`],
             ['leads', 'Potential Customers / Leads'],
           ] as Array<[ReportTab, string]>
         ).map(([id, label]) => (
@@ -503,7 +558,129 @@ export function ReportsPage() {
             </table>
           )}
 
-          {activeTab !== 'event_wise' && activeTab !== 'check_in' && activeTab !== 'leads' && (
+          {activeTab === 'cancelled_refunds' && (
+            <div className="space-y-6 p-4">
+              <div className="grid grid-cols-2 gap-3 rounded-xl border border-rose-200 bg-rose-50/50 p-3 text-xs sm:grid-cols-4">
+                <div>
+                  <p className="font-bold uppercase text-rose-900">Cancelled Count</p>
+                  <p className="mt-0.5 text-lg font-extrabold text-rose-800">{cancelledBookings.length}</p>
+                </div>
+                <div>
+                  <p className="font-bold uppercase text-rose-900">Collected Before Cancel</p>
+                  <p className="mt-0.5 text-lg font-extrabold text-charcoal">
+                    {formatINR(data?.stats.cancelled_collected ?? 0)}
+                  </p>
+                </div>
+                <div>
+                  <p className="font-bold uppercase text-rose-900">Refunded Total</p>
+                  <p className="mt-0.5 text-lg font-extrabold text-emerald-700">
+                    {formatINR(data?.stats.refunded_amount ?? 0)}
+                  </p>
+                </div>
+                <div>
+                  <p className="font-bold uppercase text-rose-900">Refund Due</p>
+                  <p className="mt-0.5 text-lg font-extrabold text-amber-700">
+                    {formatINR(data?.stats.refund_due ?? 0)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[820px] text-left text-sm">
+                  <thead className="border-b border-stone-200 bg-warmwhite text-xs font-bold uppercase text-charcoal-muted">
+                    <tr>
+                      <th className="px-4 py-3">Booking ID</th>
+                      <th className="px-4 py-3">Guest Name</th>
+                      <th className="px-4 py-3">Orig. Value</th>
+                      <th className="px-4 py-3">Collected</th>
+                      <th className="px-4 py-3">Refunded</th>
+                      <th className="px-4 py-3">Refund Due</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Reason / Cancelled By</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-100">
+                    {cancelledBookings.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="px-4 py-8 text-center text-charcoal-muted">
+                          No cancelled bookings recorded.
+                        </td>
+                      </tr>
+                    ) : (
+                      cancelledBookings.map((b) => {
+                        const fin = getPaymentFinancials(b);
+                        return (
+                          <tr key={b.id}>
+                            <td className="px-4 py-3 font-mono font-bold text-rose-800">{b.booking_id}</td>
+                            <td className="px-4 py-3 font-semibold">{b.customer_name}</td>
+                            <td className="px-4 py-3">
+                              {fin.totalValue !== null ? formatINR(fin.totalValue) : '—'}
+                            </td>
+                            <td className="px-4 py-3 font-semibold">{formatINR(fin.received)}</td>
+                            <td className="px-4 py-3 font-semibold text-emerald-700">
+                              {formatINR(fin.refunded)}
+                            </td>
+                            <td className="px-4 py-3 font-bold text-amber-700">
+                              {formatINR(fin.refundDue)}
+                            </td>
+                            <td className="px-4 py-3 text-xs font-bold">{b.payment_status}</td>
+                            <td className="px-4 py-3 text-xs">
+                              <p>{b.cancellation_reason ?? 'Cancelled'}</p>
+                              <p className="text-[11px] text-charcoal-muted">
+                                {b.cancelled_by_name ?? 'Staff'} •{' '}
+                                {formatDateTime(b.cancelled_at ?? b.updated_at)}
+                              </p>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {paymentTransactions.length > 0 && (
+                <div>
+                  <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-charcoal-muted">
+                    Financial Ledger Transactions (Payments &amp; Refunds: {paymentTransactions.length})
+                  </h4>
+                  <div className="overflow-x-auto rounded-xl border border-stone-200">
+                    <table className="w-full min-w-[680px] text-left text-xs">
+                      <thead className="border-b border-stone-200 bg-warmwhite font-bold uppercase text-charcoal-muted">
+                        <tr>
+                          <th className="px-3 py-2">Booking ID</th>
+                          <th className="px-3 py-2">Type</th>
+                          <th className="px-3 py-2">Amount</th>
+                          <th className="px-3 py-2">Method</th>
+                          <th className="px-3 py-2">Reason</th>
+                          <th className="px-3 py-2">Staff &amp; Time</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100">
+                        {paymentTransactions.slice(0, 50).map((tx) => (
+                          <tr key={tx.id}>
+                            <td className="px-3 py-2 font-mono font-bold text-burgundy">{tx.booking_id}</td>
+                            <td className="px-3 py-2 font-bold uppercase">{tx.transaction_type}</td>
+                            <td className="px-3 py-2 font-semibold">{formatINR(tx.amount)}</td>
+                            <td className="px-3 py-2">{tx.payment_method}</td>
+                            <td className="px-3 py-2">{tx.reason ?? '—'}</td>
+                            <td className="px-3 py-2 text-charcoal-muted">
+                              {tx.staff_name} • {formatDateTime(tx.created_at)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab !== 'event_wise' &&
+            activeTab !== 'check_in' &&
+            activeTab !== 'leads' &&
+            activeTab !== 'cancelled_refunds' && (
             <table className="w-full min-w-[780px] text-left text-sm">
               <thead className="border-b border-stone-200 bg-warmwhite text-xs font-bold uppercase text-charcoal-muted">
                 <tr>
@@ -513,7 +690,7 @@ export function ReportsPage() {
                   <th className="px-4 py-3">Checked In</th>
                   <th className="px-4 py-3">Pending</th>
                   <th className="px-4 py-3">Meal</th>
-                  <th className="px-4 py-3">Payment</th>
+                  <th className="px-4 py-3">Active Payment</th>
                   <th className="px-4 py-3">Status</th>
                 </tr>
               </thead>
@@ -522,7 +699,7 @@ export function ReportsPage() {
                   ? pendingGuestsBookings
                   : activeTab === 'partial_checkins'
                   ? partialCheckinBookings
-                  : bookings
+                  : activeBookings
                 ).map((b) => (
                   <tr key={b.id}>
                     <td className="px-4 py-3 font-mono font-bold text-burgundy">

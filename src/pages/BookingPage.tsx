@@ -63,8 +63,17 @@ export function BookingPage() {
   const [editBookingStatus, setEditBookingStatus] = useState<BookingStatus>('Confirmed');
   const [editMealPref, setEditMealPref] = useState<'' | MealPreference>('');
   const [editComments, setEditComments] = useState('');
+  const [editCancelReason, setEditCancelReason] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  // Cancel booking modal state
+  const [cancellingBooking, setCancellingBooking] = useState<Booking | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelRefundMode, setCancelRefundMode] = useState<'track_due' | 'refund_now'>('track_due');
+  const [cancelRefundMethod, setCancelRefundMethod] = useState<PaymentMethod>('Cash');
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [isCancelling, setIsCancelling] = useState(false);
 
   // Payment ledger adjustment state inside modal (routes strictly through settle-payment)
   const [ledgerTxType, setLedgerTxType] = useState<PaymentTransactionType>('payment');
@@ -171,8 +180,9 @@ export function BookingPage() {
     setEditBookingStatus(b.booking_status ?? 'Confirmed');
     setEditMealPref(resolveMealPreference(b) ?? '');
     setEditComments(b.comments ?? '');
+    setEditCancelReason(b.cancellation_reason ?? '');
     setEditError(null);
-    setLedgerTxType('payment');
+    setLedgerTxType((b.booking_status ?? 'Confirmed') === 'Cancelled' ? 'refund' : 'payment');
     setLedgerAmount('');
     setLedgerMethod('Cash');
     setLedgerReason('');
@@ -186,6 +196,15 @@ export function BookingPage() {
     setEditError(null);
     setIsSavingEdit(true);
     try {
+      if (
+        editBookingStatus === 'Cancelled' &&
+        (editingBooking.booking_status ?? 'Confirmed') !== 'Cancelled' &&
+        editCancelReason.trim().length < 3
+      ) {
+        setEditError('Cancellation reason is required (at least 3 characters).');
+        setIsSavingEdit(false);
+        return;
+      }
       const parsedTotal = editTotalAmount.trim() === '' ? null : Number(editTotalAmount);
       await updateExistingBooking({
         booking_id: editingBooking.booking_id,
@@ -196,6 +215,10 @@ export function BookingPage() {
         booking_status: editBookingStatus,
         meal_preference: editMealPref || null,
         comments: editComments,
+        ...(editBookingStatus === 'Cancelled' &&
+        (editingBooking.booking_status ?? 'Confirmed') !== 'Cancelled'
+          ? { cancellation_reason: editCancelReason.trim() }
+          : {}),
       });
       setEditingBooking(null);
       void refreshDashboard();
@@ -249,13 +272,41 @@ export function BookingPage() {
     }
   };
 
-  const handleCancelBooking = async (b: Booking) => {
+  const openCancelModal = (b: Booking) => {
+    setCancellingBooking(b);
+    setCancelReason('');
+    setCancelRefundMode('track_due');
+    setCancelRefundMethod('Cash');
+    setCancelError(null);
+  };
+
+  const handleConfirmCancelBooking = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!cancellingBooking) return;
+    if (cancelReason.trim().length < 3) {
+      setCancelError('Please provide a cancellation reason (at least 3 characters).');
+      return;
+    }
+    setCancelError(null);
+    setIsCancelling(true);
     try {
-      const netReceived = Math.max(0, b.amount_received - (b.refunded_amount ?? 0));
-      await bookingService.cancelBooking(b.booking_id, netReceived);
+      const netReceived = Math.max(
+        0,
+        cancellingBooking.amount_received - (cancellingBooking.refunded_amount ?? 0)
+      );
+      const refundNowAmt = cancelRefundMode === 'refund_now' ? netReceived : 0;
+      await bookingService.cancelBooking(
+        cancellingBooking.booking_id,
+        refundNowAmt,
+        cancelReason.trim(),
+        cancelRefundMethod
+      );
+      setCancellingBooking(null);
       void refreshDashboard();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to cancel booking.');
+      setCancelError(err instanceof Error ? err.message : 'Unable to cancel booking.');
+    } finally {
+      setIsCancelling(false);
     }
   };
 
@@ -435,26 +486,44 @@ export function BookingPage() {
                       </span>
                       <PaymentStatusBadge status={editingBooking.payment_status} size="sm" />
                     </div>
-                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <div className="grid grid-cols-3 gap-2 text-xs">
                       <div>
-                        <p className="text-charcoal-muted">Received</p>
+                        <p className="text-charcoal-muted">Collected</p>
                         <p className="font-bold text-emerald-700">{formatINR(fin.received)}</p>
                       </div>
                       <div>
-                        <p className="text-charcoal-muted">Discount</p>
-                        <p className="font-bold text-indigo-700">{formatINR(fin.discount)}</p>
+                        <p className="text-charcoal-muted">
+                          {(editingBooking.booking_status ?? 'Confirmed') === 'Cancelled'
+                            ? 'Refunded'
+                            : 'Discount'}
+                        </p>
+                        <p className="font-bold text-indigo-700">
+                          {(editingBooking.booking_status ?? 'Confirmed') === 'Cancelled'
+                            ? formatINR(fin.refunded)
+                            : formatINR(fin.discount)}
+                        </p>
                       </div>
                       <div>
-                        <p className="text-charcoal-muted">Balance</p>
+                        <p className="text-charcoal-muted">
+                          {(editingBooking.booking_status ?? 'Confirmed') === 'Cancelled'
+                            ? 'Refund Due'
+                            : 'Balance'}
+                        </p>
                         <p className="font-bold text-burgundy">
-                          {fin.remainingBalance !== null ? formatINR(fin.remainingBalance) : '—'}
+                          {(editingBooking.booking_status ?? 'Confirmed') === 'Cancelled'
+                            ? formatINR(fin.refundDue)
+                            : fin.remainingBalance !== null
+                            ? formatINR(fin.remainingBalance)
+                            : '—'}
                         </p>
                       </div>
                     </div>
 
                     <div className="space-y-2 border-t border-champagne/60 pt-2">
                       <p className="text-[11px] font-semibold text-charcoal-muted">
-                        Record Payment / Discount / Refund via Ledger:
+                        {(editingBooking.booking_status ?? 'Confirmed') === 'Cancelled'
+                          ? 'Record Refund Transaction via Ledger:'
+                          : 'Record Payment / Discount / Refund via Ledger:'}
                       </p>
                       <div className="grid grid-cols-2 gap-2">
                         <select
@@ -463,9 +532,13 @@ export function BookingPage() {
                           onChange={(e) => setLedgerTxType(e.target.value as PaymentTransactionType)}
                           className="cmp-input py-1.5 text-xs"
                         >
-                          <option value="payment">Collect Payment</option>
-                          <option value="discount">Approve Discount</option>
-                          <option value="waiver">Authorized Waiver</option>
+                          {(editingBooking.booking_status ?? 'Confirmed') !== 'Cancelled' && (
+                            <>
+                              <option value="payment">Collect Payment</option>
+                              <option value="discount">Approve Discount</option>
+                              <option value="waiver">Authorized Waiver</option>
+                            </>
+                          )}
                           <option value="refund">Record Refund</option>
                         </select>
                         <input
@@ -561,6 +634,22 @@ export function BookingPage() {
                 </div>
               </div>
 
+              {editBookingStatus === 'Cancelled' && (
+                <div>
+                  <label className="mb-1 block text-xs font-bold uppercase text-rose-800">
+                    Cancellation Reason *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editCancelReason}
+                    onChange={(e) => setEditCancelReason(e.target.value)}
+                    placeholder="Reason for cancellation"
+                    className="cmp-input py-2 text-sm"
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="mb-1 block text-xs font-bold uppercase text-charcoal-muted">
                   Comments
@@ -596,6 +685,125 @@ export function BookingPage() {
           </div>
         </div>
       )}
+
+      {/* Cancel Booking Modal */}
+      {cancellingBooking && (() => {
+        const cFin = getPaymentFinancials(cancellingBooking);
+        const refundableNow = Math.max(0, cFin.received - cFin.refunded);
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Cancel booking ${cancellingBooking.booking_id}`}
+            className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          >
+            <div className="cmp-card max-h-[92vh] w-full max-w-md overflow-y-auto">
+              <div className="border-b border-rose-200 bg-rose-50 px-5 py-4">
+                <h3 className="font-display text-xl font-bold text-rose-950">
+                  Cancel Booking {cancellingBooking.booking_id}
+                </h3>
+                <p className="mt-0.5 text-xs text-rose-800">
+                  {cancellingBooking.customer_name} • {cancellingBooking.total_tickets} guest(s)
+                </p>
+              </div>
+              <form onSubmit={handleConfirmCancelBooking} className="space-y-4 p-5">
+                <div className="grid grid-cols-3 gap-2 rounded-xl border border-stone-200 bg-warmwhite p-3 text-xs">
+                  <div>
+                    <p className="text-charcoal-muted">Orig. Value</p>
+                    <p className="font-bold text-charcoal">
+                      {cFin.totalValue !== null ? formatINR(cFin.totalValue) : '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-charcoal-muted">Collected</p>
+                    <p className="font-bold text-emerald-700">{formatINR(cFin.received)}</p>
+                  </div>
+                  <div>
+                    <p className="text-charcoal-muted">Refundable</p>
+                    <p className="font-bold text-amber-700">{formatINR(refundableNow)}</p>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="cancel-reason" className="mb-1 block text-xs font-bold uppercase text-charcoal-muted">
+                    Cancellation Reason *
+                  </label>
+                  <input
+                    id="cancel-reason"
+                    type="text"
+                    required
+                    value={cancelReason}
+                    onChange={(e) => setCancelReason(e.target.value)}
+                    placeholder="e.g., Guest plans changed / duplicate booking"
+                    className="cmp-input py-2 text-sm"
+                  />
+                </div>
+
+                {refundableNow > 0 && (
+                  <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs">
+                    <p className="font-bold text-amber-950">Refund Handling ({formatINR(refundableNow)})</p>
+                    <label className="flex cursor-pointer items-center gap-2 font-semibold text-charcoal">
+                      <input
+                        type="radio"
+                        name="cancelRefundMode"
+                        checked={cancelRefundMode === 'track_due'}
+                        onChange={() => setCancelRefundMode('track_due')}
+                      />
+                      <span>Cancel now &amp; track Refund Due ({formatINR(refundableNow)})</span>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 font-semibold text-charcoal">
+                      <input
+                        type="radio"
+                        name="cancelRefundMode"
+                        checked={cancelRefundMode === 'refund_now'}
+                        onChange={() => setCancelRefundMode('refund_now')}
+                      />
+                      <span>Cancel &amp; issue full refund ({formatINR(refundableNow)}) now</span>
+                    </label>
+                    {cancelRefundMode === 'refund_now' && (
+                      <select
+                        aria-label="Cancel refund method"
+                        value={cancelRefundMethod}
+                        onChange={(e) => setCancelRefundMethod(e.target.value as PaymentMethod)}
+                        className="cmp-input mt-2 py-1.5 text-xs"
+                      >
+                        <option value="Cash">Cash</option>
+                        <option value="UPI">UPI</option>
+                        <option value="Card">Card</option>
+                        <option value="Bank Transfer">Bank Transfer</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    )}
+                  </div>
+                )}
+
+                {cancelError && (
+                  <p role="alert" className="text-xs font-semibold text-rose-700">
+                    {cancelError}
+                  </p>
+                )}
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCancellingBooking(null)}
+                    className="cmp-btn-secondary"
+                  >
+                    Keep Booking
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isCancelling}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white hover:bg-rose-800"
+                  >
+                    {isCancelling ? 'Cancelling...' : 'Confirm Cancellation'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Full Bookings Management Table / Directory */}
       <section className="no-print cmp-card overflow-hidden">
@@ -745,9 +953,25 @@ export function BookingPage() {
                       <td className="px-4 py-3.5">
                         <div className="flex flex-col items-start gap-1">
                           <PaymentStatusBadge status={b.payment_status} size="sm" />
-                          <span className="text-xs font-semibold text-charcoal-soft">
-                            {formatINR(b.amount_received)}
-                          </span>
+                          {bStatus === 'Cancelled' ? (
+                            <div className="text-[11px] text-charcoal-soft">
+                              <span>
+                                Coll: {formatINR(b.amount_received)} • Ref: {formatINR(b.refunded_amount ?? 0)}
+                              </span>
+                              {b.amount_received - (b.refunded_amount ?? 0) > 0 && (
+                                <p className="font-bold text-amber-800">
+                                  Refund Due: {formatINR(b.amount_received - (b.refunded_amount ?? 0))}
+                                </p>
+                              )}
+                              {b.cancellation_reason && (
+                                <p className="text-[10px] text-rose-700">{b.cancellation_reason}</p>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-xs font-semibold text-charcoal-soft">
+                              {formatINR(b.amount_received)}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="px-4 py-3.5">
@@ -778,7 +1002,7 @@ export function BookingPage() {
                           {bStatus !== 'Cancelled' && (
                             <button
                               type="button"
-                              onClick={() => void handleCancelBooking(b)}
+                              onClick={() => openCancelModal(b)}
                               title="Cancel booking"
                               className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
                             >

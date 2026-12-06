@@ -81,7 +81,12 @@ export function resolveMealPreference(
 export function getPaymentFinancials(
   booking: Pick<
     Booking,
-    'total_amount' | 'discount_amount' | 'amount_received' | 'refunded_amount' | 'payment_status'
+    | 'total_amount'
+    | 'discount_amount'
+    | 'amount_received'
+    | 'refunded_amount'
+    | 'payment_status'
+    | 'booking_status'
   >
 ): {
   totalValue: number | null;
@@ -90,6 +95,7 @@ export function getPaymentFinancials(
   received: number;
   remainingBalance: number | null;
   refunded: number;
+  refundDue: number;
   hasOutstandingBalance: boolean;
 } {
   const discount = Number(booking.discount_amount) || 0;
@@ -99,9 +105,14 @@ export function getPaymentFinancials(
     booking.total_amount !== null && booking.total_amount !== undefined
       ? Number(booking.total_amount)
       : null;
+  const isCancelled = (booking.booking_status ?? 'Confirmed') === 'Cancelled';
   const finalPayable = totalValue !== null ? Math.max(0, totalValue - discount) : null;
-  const remainingBalance =
-    finalPayable !== null ? Math.max(0, finalPayable - received) : null;
+  const remainingBalance = isCancelled
+    ? 0
+    : finalPayable !== null
+    ? Math.max(0, finalPayable - received)
+    : null;
+  const refundDue = isCancelled ? Math.max(0, received - refunded) : 0;
 
   const unpaidStatus =
     booking.payment_status === 'Unpaid' ||
@@ -109,8 +120,11 @@ export function getPaymentFinancials(
     booking.payment_status === 'Partial' ||
     booking.payment_status === 'Partially Paid';
 
-  const hasOutstandingBalance =
-    remainingBalance !== null ? remainingBalance > 0 : unpaidStatus;
+  const hasOutstandingBalance = isCancelled
+    ? false
+    : remainingBalance !== null
+    ? remainingBalance > 0
+    : unpaidStatus;
 
   return {
     totalValue,
@@ -119,6 +133,7 @@ export function getPaymentFinancials(
     received,
     remainingBalance,
     refunded,
+    refundDue,
     hasOutstandingBalance,
   };
 }

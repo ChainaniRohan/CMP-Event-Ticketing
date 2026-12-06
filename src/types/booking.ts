@@ -85,6 +85,10 @@ export interface Booking {
   comments: string | null;
   meal_preference?: MealPreference | null;
   event_id?: string | null;
+  cancelled_at?: string | null;
+  cancelled_by_user_id?: string | null;
+  cancelled_by_name?: string | null;
+  cancellation_reason?: string | null;
   created_at: string;
   updated_at?: string;
 }
@@ -116,6 +120,7 @@ export interface UpdateBookingInput {
   booking_status?: BookingStatus;
   meal_preference?: MealPreference | null;
   comments?: string;
+  cancellation_reason?: string;
 }
 
 export interface PaymentTransaction {

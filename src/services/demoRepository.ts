@@ -22,6 +22,7 @@ import type {
   RedeemTicketResult,
   VerifyTicketResult,
 } from '../types/entry';
+import type { ResetDataPreview, ResetExecutionResult } from '../types/reset';
 import type {
   CreateOrUpdateLeadInput,
   LeadCallHistory,
@@ -177,8 +178,18 @@ function derivePaymentStatus(
   bookingStatus: string,
   requestedStatus?: PaymentStatus
 ): PaymentStatus {
-  if (bookingStatus === 'Cancelled' && refundedAmount > 0) {
-    return 'Refunded';
+  if (bookingStatus === 'Cancelled') {
+    if (refundedAmount > 0) {
+      return 'Refunded';
+    }
+    if (amountReceived > 0) {
+      if (totalAmount !== null && totalAmount !== undefined) {
+        const finalPayable = Math.max(0, totalAmount - discountAmount);
+        return amountReceived >= finalPayable ? 'Fully Paid' : 'Partially Paid';
+      }
+      return requestedStatus ?? 'Paid';
+    }
+    return totalAmount !== null && totalAmount !== undefined ? 'Unpaid' : 'Pending';
   }
   if (totalAmount === null || totalAmount === undefined) {
     return requestedStatus ?? (amountReceived > 0 ? 'Paid' : 'Pending');
@@ -616,6 +627,10 @@ export const demoRepository = {
       if (idx === -1) throw new Error(`Booking ${input.booking_id} not found.`);
 
       const existing = bookings[idx];
+      if (input.booking_status === 'Cancelled' && (existing.booking_status ?? 'Confirmed') === 'Cancelled') {
+        throw new Error(`Booking ${existing.booking_id} is already cancelled.`);
+      }
+      const actor = this.getActiveDemoStaff();
       const nextTickets =
         input.total_tickets !== undefined ? input.total_tickets : existing.total_tickets;
       if (nextTickets < 1) throw new Error('Number of tickets must be at least 1.');
@@ -631,6 +646,9 @@ export const demoRepository = {
         throw new Error('Total booking value cannot be negative.');
       }
       const nextBookingStatus = input.booking_status ?? existing.booking_status ?? 'Confirmed';
+      const isCancellingNow =
+        nextBookingStatus === 'Cancelled' && (existing.booking_status ?? 'Confirmed') !== 'Cancelled';
+      const nowIso = new Date().toISOString();
 
       const updated: Booking = {
         ...existing,
@@ -653,7 +671,13 @@ export const demoRepository = {
           input.meal_preference !== undefined ? input.meal_preference : existing.meal_preference,
         comments:
           input.comments !== undefined ? input.comments.trim() || null : existing.comments,
-        updated_at: new Date().toISOString(),
+        cancelled_at: isCancellingNow ? nowIso : existing.cancelled_at ?? null,
+        cancelled_by_user_id: isCancellingNow ? actor.user_id : existing.cancelled_by_user_id ?? null,
+        cancelled_by_name: isCancellingNow ? actor.full_name : existing.cancelled_by_name ?? null,
+        cancellation_reason: isCancellingNow
+          ? input.cancellation_reason?.trim() || 'Cancelled by management'
+          : existing.cancellation_reason ?? null,
+        updated_at: nowIso,
       };
 
       const next = [...bookings];
@@ -720,6 +744,11 @@ export const demoRepository = {
       if (idx === -1) throw new Error(`Booking ${input.booking_id} not found.`);
 
       const booking = bookings[idx];
+      if ((booking.booking_status ?? 'Confirmed') === 'Cancelled' && input.transaction_type !== 'refund') {
+        throw new Error(
+          `Cannot record payments, discounts, or waivers on cancelled booking ${booking.booking_id}. Only refund transactions are permitted.`
+        );
+      }
       const fin = getPaymentFinancials(booking);
       let nextReceived = booking.amount_received;
       let nextDiscount = booking.discount_amount ?? 0;
@@ -976,18 +1005,26 @@ export const demoRepository = {
     let totalBookingValue = 0;
     let outstandingBalance = 0;
     let bookingsWithTotalValue = 0;
+    let cancelledBookingValue = 0;
+    let cancelledCollected = 0;
+    let refundDue = 0;
 
     for (const b of filteredBookings) {
       const bStatus = b.booking_status ?? 'Confirmed';
+      const fin = getPaymentFinancials(b);
+      refundedAmount += fin.refunded;
+
       if (bStatus === 'Confirmed') confirmedBookings += 1;
       else if (bStatus === 'Pending') pendingBookings += 1;
-      else if (bStatus === 'Cancelled') cancelledBookings += 1;
-
-      amountReceived += Number(b.amount_received) || 0;
-      refundedAmount += Number(b.refunded_amount) || 0;
+      else if (bStatus === 'Cancelled') {
+        cancelledBookings += 1;
+        if (fin.totalValue !== null) cancelledBookingValue += fin.totalValue;
+        cancelledCollected += fin.received;
+        refundDue += fin.refundDue;
+      }
 
       if (bStatus !== 'Cancelled') {
-        const fin = getPaymentFinancials(b);
+        amountReceived += fin.received;
         discountAmount += fin.discount;
         if (fin.totalValue !== null) {
           totalBookingValue += fin.totalValue;
@@ -1055,6 +1092,9 @@ export const demoRepository = {
         total_booking_value: totalBookingValue,
         outstanding_balance: outstandingBalance,
         bookings_with_total_value: bookingsWithTotalValue,
+        cancelled_booking_value: cancelledBookingValue,
+        cancelled_collected: cancelledCollected,
+        refund_due: refundDue,
       },
       bookings: filteredBookings,
       recent_logs: recentLogs,
@@ -1574,6 +1614,147 @@ export const demoRepository = {
       });
       emitDemoDataUpdated();
       return { call_entry: callEntry, lead: leads[idx] };
+    });
+  },
+
+  async getResetPreview(): Promise<ResetDataPreview> {
+    const bookings = readJsonArray<Booking>(BOOKINGS_STORAGE_KEY);
+    const payments = readJsonArray<PaymentTransaction>(PAYMENT_TX_STORAGE_KEY);
+    const entryLogs = readJsonArray<EntryLog>(ENTRY_LOGS_STORAGE_KEY);
+    const reversals = readJsonArray<EntryReversal>(REVERSALS_STORAGE_KEY);
+    const checkouts = readJsonArray<GuestCheckout>(CHECKOUTS_STORAGE_KEY);
+    const leads = readJsonArray<PotentialCustomer>(LEADS_STORAGE_KEY);
+    const leadCalls = readJsonArray<LeadCallHistory>(LEAD_CALLS_STORAGE_KEY);
+    const events = readJsonArray<HotelEvent>(EVENTS_STORAGE_KEY, [DEFAULT_DEMO_EVENT]);
+    const staff = readJsonArray<StaffProfile>(STAFF_STORAGE_KEY, DEFAULT_DEMO_STAFF);
+    const isQa = (name: string) => /^QA\s*-/i.test(name);
+
+    return {
+      counts: {
+        bookings: bookings.length,
+        payment_transactions: payments.length,
+        entry_logs: entryLogs.length,
+        entry_reversals: reversals.length,
+        guest_checkouts: checkouts.length,
+        potential_customers: leads.length,
+        lead_call_history: leadCalls.length,
+        qa_events: events.filter((e) => isQa(e.name)).length,
+      },
+      qa_events: events
+        .filter((e) => isQa(e.name))
+        .map((e) => ({
+          id: e.id,
+          name: e.name,
+          event_date: e.event_date,
+          status: e.status ?? 'Upcoming',
+          capacity: e.capacity ?? null,
+          ticket_price: e.ticket_price ?? null,
+          booking_count: bookings.filter((b) => b.event_id === e.id).length,
+          lead_count: leads.filter((l) => l.event_id === e.id).length,
+        })),
+      preserved_events: events
+        .filter((e) => !isQa(e.name))
+        .map((e) => ({
+          id: e.id,
+          name: e.name,
+          event_date: e.event_date,
+          status: e.status ?? 'Upcoming',
+          capacity: e.capacity ?? null,
+          ticket_price: e.ticket_price ?? null,
+          booking_count: bookings.filter((b) => b.event_id === e.id).length,
+          lead_count: leads.filter((l) => l.event_id === e.id).length,
+        })),
+      staff_preserved: staff.length,
+      previewed_at: new Date().toISOString(),
+    };
+  },
+
+  async exportPreResetBackup(): Promise<Record<string, unknown>> {
+    return {
+      exported_at: new Date().toISOString(),
+      events: readJsonArray<HotelEvent>(EVENTS_STORAGE_KEY, [DEFAULT_DEMO_EVENT]),
+      bookings: readJsonArray<Booking>(BOOKINGS_STORAGE_KEY),
+      payment_transactions: readJsonArray<PaymentTransaction>(PAYMENT_TX_STORAGE_KEY),
+      entry_logs: readJsonArray<EntryLog>(ENTRY_LOGS_STORAGE_KEY),
+      entry_reversals: readJsonArray<EntryReversal>(REVERSALS_STORAGE_KEY),
+      guest_checkouts: readJsonArray<GuestCheckout>(CHECKOUTS_STORAGE_KEY),
+      potential_customers: readJsonArray<PotentialCustomer>(LEADS_STORAGE_KEY),
+      lead_call_history: readJsonArray<LeadCallHistory>(LEAD_CALLS_STORAGE_KEY),
+    };
+  },
+
+  async executeReset(input: {
+    approved_qa_event_ids: string[];
+    confirmation_phrase: string;
+    confirmed: boolean;
+  }): Promise<ResetExecutionResult> {
+    return withDemoLock(() => {
+      if (input.confirmation_phrase.trim() !== 'RESET EVENT DATA' || !input.confirmed) {
+        throw new Error('Exact confirmation phrase "RESET EVENT DATA" and final confirmation are required.');
+      }
+      const bookings = readJsonArray<Booking>(BOOKINGS_STORAGE_KEY);
+      const payments = readJsonArray<PaymentTransaction>(PAYMENT_TX_STORAGE_KEY);
+      const entryLogs = readJsonArray<EntryLog>(ENTRY_LOGS_STORAGE_KEY);
+      const reversals = readJsonArray<EntryReversal>(REVERSALS_STORAGE_KEY);
+      const checkouts = readJsonArray<GuestCheckout>(CHECKOUTS_STORAGE_KEY);
+      const leads = readJsonArray<PotentialCustomer>(LEADS_STORAGE_KEY);
+      const leadCalls = readJsonArray<LeadCallHistory>(LEAD_CALLS_STORAGE_KEY);
+      const events = readJsonArray<HotelEvent>(EVENTS_STORAGE_KEY, [DEFAULT_DEMO_EVENT]);
+      const staff = readJsonArray<StaffProfile>(STAFF_STORAGE_KEY, DEFAULT_DEMO_STAFF);
+
+      const approvedSet = new Set(input.approved_qa_event_ids);
+      const invalidTargets = events.filter((e) => approvedSet.has(e.id) && !/^QA\s*-/i.test(e.name));
+      if (invalidTargets.length > 0) {
+        throw new Error('Refused to delete non-QA event(s).');
+      }
+
+      const deletedEvents = events.filter((e) => approvedSet.has(e.id) && /^QA\s*-/i.test(e.name));
+      const preservedEvents = events.filter((e) => !deletedEvents.some((d) => d.id === e.id));
+
+      const storage = getStorage();
+      storage.removeItem(LEAD_CALLS_STORAGE_KEY);
+      storage.removeItem(LEADS_STORAGE_KEY);
+      storage.removeItem(REVERSALS_STORAGE_KEY);
+      storage.removeItem(CHECKOUTS_STORAGE_KEY);
+      storage.removeItem(PAYMENT_TX_STORAGE_KEY);
+      storage.removeItem(ENTRY_LOGS_STORAGE_KEY);
+      storage.removeItem(BOOKINGS_STORAGE_KEY);
+      writeJsonArray(EVENTS_STORAGE_KEY, preservedEvents);
+
+      const totalDeleted =
+        leadCalls.length +
+        leads.length +
+        reversals.length +
+        checkouts.length +
+        payments.length +
+        entryLogs.length +
+        bookings.length +
+        deletedEvents.length;
+
+      recordDemoActivity('RESET_EVENT_DATA', 'system', 'operational_reset', {
+        deleted_bookings: bookings.length,
+        deleted_qa_events: deletedEvents.length,
+      });
+      emitDemoDataUpdated();
+
+      return {
+        success: true,
+        already_clean: totalDeleted === 0,
+        deleted: {
+          lead_call_history: leadCalls.length,
+          potential_customers: leads.length,
+          entry_reversals: reversals.length,
+          guest_checkouts: checkouts.length,
+          payment_transactions: payments.length,
+          entry_logs: entryLogs.length,
+          bookings: bookings.length,
+          qa_events: deletedEvents.length,
+        },
+        deleted_event_names: deletedEvents.map((e) => e.name),
+        preserved_event_names: preservedEvents.map((e) => e.name),
+        staff_preserved: staff.length,
+        executed_at: new Date().toISOString(),
+      };
     });
   },
 

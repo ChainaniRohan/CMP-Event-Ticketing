@@ -89,6 +89,11 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'Invalid meal preference.' }, 400);
     }
 
+    const cancellationReason =
+      typeof body?.cancellation_reason === 'string' && body.cancellation_reason.trim()
+        ? body.cancellation_reason.trim()
+        : null;
+
     const supabase = getSupabaseAdmin();
     const { data, error } = await supabase.rpc('update_cmp_booking', {
       p_booking_id: bookingId,
@@ -108,13 +113,18 @@ Deno.serve(async (req: Request) => {
           : '',
       p_total_amount: body?.total_amount !== undefined ? Number(body.total_amount) : null,
       p_refunded_amount: null,
+      p_cancellation_reason: cancellationReason,
       p_staff_user_id: auth.actor.userId,
       p_staff_name: auth.actor.fullName,
       p_staff_role: auth.actor.role,
     });
 
     if (error) {
-      return jsonResponse({ error: error.message || 'Failed to update booking.' }, 400);
+      const msg = error.message || 'Failed to update booking.';
+      if (/already cancelled/i.test(msg)) {
+        return jsonResponse({ error: msg, code: 'BOOKING_ALREADY_CANCELLED' }, 409);
+      }
+      return jsonResponse({ error: msg }, 400);
     }
 
     return jsonResponse({ booking: data }, 200);

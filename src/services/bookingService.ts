@@ -214,10 +214,16 @@ export const bookingService = {
     };
   },
 
-  async cancelBooking(bookingId: string, refundedAmount = 0): Promise<Booking> {
+  async cancelBooking(
+    bookingId: string,
+    refundedAmount = 0,
+    cancellationReason = 'Cancelled by management',
+    refundMethod: SettlePaymentInput['payment_method'] = 'Cash'
+  ): Promise<Booking> {
     const cancelled = await this.updateBooking({
       booking_id: bookingId,
       booking_status: 'Cancelled',
+      cancellation_reason: cancellationReason,
     });
 
     if (refundedAmount > 0) {
@@ -225,8 +231,8 @@ export const bookingService = {
         booking_id: bookingId,
         transaction_type: 'refund',
         amount: refundedAmount,
-        payment_method: 'Cash',
-        reason: 'Booking cancelled refund',
+        payment_method: refundMethod,
+        reason: cancellationReason || 'Booking cancelled refund',
         idempotency_key: `cancel-refund-${bookingId}-${Date.now()}`,
       });
       return settled.booking;

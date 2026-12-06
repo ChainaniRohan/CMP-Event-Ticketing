@@ -35,14 +35,25 @@ describe('Production Mode fail-loud behavior', () => {
     // Unlock front_office and gate_scanner via mocked verify-access fetch
     const fetchMock = vi.spyOn(globalThis, 'fetch');
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ valid: true, role: 'front_office' }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })
+      new Response(
+        JSON.stringify({
+          valid: true,
+          role: 'front_office',
+          app_role: 'manager',
+          session_token: 'fo_mock_token_123',
+          expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      )
     );
 
     await authService.verifyAndStoreAccessCode('front_office', 'FO-SECRET');
     expect(authService.isRoleUnlocked('front_office')).toBe(true);
+    // Must store opaque token, never the raw access code
+    expect(window.sessionStorage.getItem('cmp_staff_shared_session_v1')).not.toContain('FO-SECRET');
 
     // Simulate backend 500 failure on create-booking -> must throw, NOT create a demo booking
     fetchMock.mockResolvedValueOnce(
@@ -64,10 +75,19 @@ describe('Production Mode fail-loud behavior', () => {
 
     // Simulate backend network failure on verify-ticket -> must throw, NOT fall back to demo
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ valid: true, role: 'gate_scanner' }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })
+      new Response(
+        JSON.stringify({
+          valid: true,
+          role: 'gate_scanner',
+          app_role: 'gate_staff',
+          session_token: 'gs_mock_token_456',
+          expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      )
     );
     await authService.verifyAndStoreAccessCode('gate_scanner', 'GS-SECRET');
 

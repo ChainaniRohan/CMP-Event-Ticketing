@@ -309,19 +309,6 @@ export function ReportsPage() {
     );
   };
 
-  if (APP_CONFIG.isSupabaseConfigured && needsUnlock) {
-    return (
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        <StaffAccessGate
-          role="any"
-          title="Management Reports Sign In"
-          description="Sign in with an Admin or Manager account to view and export event reports."
-          onUnlocked={markUnlocked}
-        />
-      </main>
-    );
-  }
-
   if (!canView) {
     return (
       <main className="mx-auto max-w-xl px-4 py-12 text-center">
@@ -335,6 +322,19 @@ export function ReportsPage() {
             Go to Gate Scanner
           </Link>
         </div>
+      </main>
+    );
+  }
+
+  if (APP_CONFIG.isSupabaseConfigured && needsUnlock) {
+    return (
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        <StaffAccessGate
+          role="front_office"
+          title="Management Reports Sign In"
+          description="Sign in with Front Office or Owner Admin access to view and export event reports."
+          onUnlocked={markUnlocked}
+        />
       </main>
     );
   }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { APP_CONFIG } from '../lib/config';
 import { supabase } from '../lib/supabaseClient';
-import { AccessUnauthorizedError, authService } from '../services/authService';
+import { AccessUnauthorizedError, authService, ROLE_PERMISSIONS } from '../services/authService';
 import { dashboardService } from '../services/dashboardService';
 import { CMP_DATA_UPDATED_EVENT } from '../services/demoRepository';
 import type { DashboardOverview } from '../types/entry';
@@ -26,7 +26,14 @@ export function useDashboardData(options: UseDashboardDataOptions = {}) {
 
   const load = useCallback(
     async (silent = false) => {
-      if (APP_CONFIG.isSupabaseConfigured && !authService.isAnyRoleUnlocked()) {
+      const actor = authService.getCurrentActor();
+      if (actor && !ROLE_PERMISSIONS.canViewDashboardAndReports(actor.role)) {
+        setNeedsUnlock(false);
+        setIsLoading(false);
+        return;
+      }
+
+      if (APP_CONFIG.isSupabaseConfigured && !authService.isRoleUnlocked('front_office')) {
         setNeedsUnlock(true);
         setIsLoading(false);
         return;

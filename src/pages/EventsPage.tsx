@@ -27,6 +27,7 @@ export function EventsPage() {
   const { data, isLoading, error, needsUnlock, refresh, markUnlocked } = useDashboardData();
   const actor = authService.getCurrentActor();
   const canManage = !actor || ROLE_PERMISSIONS.canManageEvents(actor.role);
+  const canView = !actor || ROLE_PERMISSIONS.canViewDashboardAndReports(actor.role);
 
   const [showForm, setShowForm] = useState(false);
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
@@ -45,15 +46,35 @@ export function EventsPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
 
-  if (APP_CONFIG.isSupabaseConfigured && needsUnlock) {
+  if (APP_CONFIG.isSupabaseConfigured && needsUnlock && canView) {
     return (
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
         <StaffAccessGate
-          role="any"
+          role="front_office"
           title="Events Management Access"
-          description="Sign in to view or manage Hotel CM Park events."
+          description="Sign in with Front Office or Owner Admin access to view or manage Hotel CM Park events."
           onUnlocked={markUnlocked}
         />
+      </main>
+    );
+  }
+
+  if (!canView) {
+    return (
+      <main className="mx-auto max-w-xl px-4 py-12 text-center">
+        <div className="cmp-card space-y-4 p-8">
+          <ShieldCheck className="mx-auto h-10 w-10 text-burgundy" />
+          <h2 className="font-display text-2xl font-bold text-charcoal">
+            Gate Staff Access Mode
+          </h2>
+          <p className="text-sm text-charcoal-muted">
+            Event management and capacities are restricted to Front Office and Owner Admin. Use the Gate Scanner for check-ins.
+          </p>
+          <Link to="/scanner" className="cmp-btn-primary w-full">
+            <QrCode className="h-4 w-4" />
+            <span>Go to Gate Scanner</span>
+          </Link>
+        </div>
       </main>
     );
   }

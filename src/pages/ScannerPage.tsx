@@ -58,7 +58,7 @@ export function ScannerPage() {
         if (!result.found || !result.booking) {
           setViewState({
             kind: 'invalid',
-            title: 'INVALID OR UNKNOWN TICKET',
+            title: 'INVALID TICKET',
             message: result.message || 'No matching booking found for this QR code.',
           });
           return;
@@ -68,7 +68,7 @@ export function ScannerPage() {
           setViewState({
             kind: 'invalid',
             isCancelled: true,
-            title: 'CANCELLED BOOKING',
+            title: 'TICKET CANCELLED — ENTRY DENIED',
             message:
               result.message ||
               `Booking ${result.booking.booking_id} (${result.booking.customer_name}) has been cancelled.`,
@@ -150,7 +150,7 @@ export function ScannerPage() {
           setViewState({
             kind: 'invalid',
             isCancelled: true,
-            title: 'CANCELLED BOOKING',
+            title: 'TICKET CANCELLED — ENTRY DENIED',
             message: result.message,
           });
           return;

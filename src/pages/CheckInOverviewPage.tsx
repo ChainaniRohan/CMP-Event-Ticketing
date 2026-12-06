@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Loader2, QrCode, Search } from 'lucide-react';
+import { Loader2, QrCode, Search, ShieldAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { CheckInOverviewSection } from '../components/CheckInOverviewSection';
 import { CheckInStatusBadge } from '../components/CheckInStatusBadge';
@@ -7,10 +7,13 @@ import { PaymentStatusBadge } from '../components/PaymentStatusBadge';
 import { StaffAccessGate } from '../components/StaffAccessGate';
 import { useDashboardData } from '../hooks/useDashboardData';
 import { APP_CONFIG } from '../lib/config';
+import { authService, ROLE_PERMISSIONS } from '../services/authService';
 import type { CheckInStatus } from '../types/booking';
 import { getBookingCheckInStatus, maskMobileNumber } from '../utils/formatters';
 
 export function CheckInOverviewPage() {
+  const actor = authService.getCurrentActor();
+  const canView = !actor || ROLE_PERMISSIONS.canViewDashboardAndReports(actor.role);
   const { data, isLoading, isRefreshing, error, needsUnlock, refresh, markUnlocked } =
     useDashboardData();
   const [statusFilter, setStatusFilter] = useState<'ALL' | CheckInStatus>('ALL');
@@ -33,15 +36,35 @@ export function CheckInOverviewPage() {
     });
   }, [data?.bookings, query, statusFilter]);
 
-  if (APP_CONFIG.isSupabaseConfigured && needsUnlock) {
+  if (APP_CONFIG.isSupabaseConfigured && needsUnlock && canView) {
     return (
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
         <StaffAccessGate
-          role="any"
+          role="front_office"
           title="Check-in Overview Access"
-          description="Enter your Front Office or Gate Scanner access code to monitor Live Check-in Overview."
+          description="Sign in as Front Office or Owner Admin to monitor Live Check-in Overview."
           onUnlocked={markUnlocked}
         />
+      </main>
+    );
+  }
+
+  if (!canView) {
+    return (
+      <main className="mx-auto max-w-xl px-4 py-12 text-center">
+        <div className="cmp-card space-y-4 p-8">
+          <ShieldAlert className="mx-auto h-10 w-10 text-burgundy" />
+          <h2 className="font-display text-2xl font-bold text-charcoal">
+            Gate Staff Access Mode
+          </h2>
+          <p className="text-sm text-charcoal-muted">
+            Live check-in overview and guest directories are restricted to Front Office and Admin accounts.
+          </p>
+          <Link to="/scanner" className="cmp-btn-primary w-full">
+            <QrCode className="h-4 w-4" />
+            <span>Go to Gate Scanner</span>
+          </Link>
+        </div>
       </main>
     );
   }

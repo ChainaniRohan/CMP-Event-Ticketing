@@ -1122,18 +1122,18 @@ export const demoRepository = {
       return {
         found: false,
         code: 'TICKET_NOT_FOUND',
-        message: 'Invalid or unknown ticket. No matching booking found.',
+        message: 'INVALID TICKET — No matching booking found for this QR pass.',
       };
     }
 
     const bookingEvent =
       events.find((e) => e.id === (booking.event_id ?? DEFAULT_DEMO_EVENT.id)) ?? null;
 
-    if ((booking.booking_status ?? 'Confirmed') === 'Cancelled') {
+    if ((booking.booking_status ?? 'Confirmed') === 'Cancelled' || booking.payment_status === 'Refunded') {
       return {
         found: true,
         code: 'BOOKING_CANCELLED',
-        message: 'This booking has been cancelled and cannot be used for entry.',
+        message: 'TICKET CANCELLED — ENTRY DENIED. This booking has been cancelled or refunded and cannot be used for entry.',
         booking,
         event: bookingEvent,
         remaining_tickets: 0,
@@ -1217,7 +1217,7 @@ export const demoRepository = {
         return {
           success: false,
           code: 'TICKET_NOT_FOUND',
-          message: 'Invalid or unknown QR ticket.',
+          message: 'INVALID TICKET — No matching booking found for this QR pass.',
         };
       }
 
@@ -1226,11 +1226,11 @@ export const demoRepository = {
         (e) => e.id === (booking.event_id ?? DEFAULT_DEMO_EVENT.id)
       );
 
-      if ((booking.booking_status ?? 'Confirmed') === 'Cancelled') {
+      if ((booking.booking_status ?? 'Confirmed') === 'Cancelled' || booking.payment_status === 'Refunded') {
         return {
           success: false,
           code: 'BOOKING_CANCELLED',
-          message: 'This booking has been cancelled and cannot be admitted.',
+          message: 'TICKET CANCELLED — ENTRY DENIED. This booking has been cancelled or refunded and cannot be admitted.',
           booking,
           remaining_tickets: 0,
         };
@@ -1257,7 +1257,7 @@ export const demoRepository = {
         return {
           success: false,
           code: 'ALREADY_REDEEMED',
-          message: 'ALL TICKETS ALREADY REDEEMED',
+          message: 'ALREADY REDEEMED — ENTRY DENIED. GUEST LIMIT REACHED (0 passes remaining).',
           booking,
           remaining_tickets: 0,
           last_entry_time: lastEntryTime,
@@ -1270,7 +1270,10 @@ export const demoRepository = {
         return {
           success: false,
           code: admitCount > remaining ? 'EXCEEDS_REMAINING' : 'INVALID_QUANTITY',
-          message: qtyError,
+          message:
+            admitCount > remaining
+              ? `GUEST LIMIT REACHED — Cannot admit ${admitCount} guests. Only ${remaining} ticket(s) remaining.`
+              : qtyError,
           booking,
           remaining_tickets: remaining,
           last_entry_time: lastEntryTime,

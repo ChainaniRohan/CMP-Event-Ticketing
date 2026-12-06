@@ -16,12 +16,6 @@ export interface AuthenticatedStaffActor {
 const ACCESS_STORAGE_PREFIX = 'cmp_nyb_2027_access_';
 const ACTOR_CACHE_KEY = 'cmp_nyb_2027_actor_cache';
 
-interface VerifyAccessResponse {
-  valid?: boolean;
-  code?: string;
-  message?: string;
-}
-
 function getStorageKey(role: StaffRole): string {
   return `${ACCESS_STORAGE_PREFIX}${role}`;
 }
@@ -87,7 +81,22 @@ export const authService = {
     if (typeof window === 'undefined' || !window.sessionStorage) {
       return null;
     }
-    return window.sessionStorage.getItem(getStorageKey(role));
+    try {
+      const raw = window.sessionStorage.getItem('cmp_staff_shared_session_v1');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as {
+        token?: string;
+        role?: StaffRole;
+        expiresAt?: string;
+      };
+      if (!parsed?.token || parsed.role !== role) return null;
+      if (parsed.expiresAt && new Date(parsed.expiresAt).getTime() <= Date.now()) {
+        return null;
+      }
+      return parsed.token;
+    } catch {
+      return null;
+    }
   },
 
   getAnyStoredAccessCode(): string | null {
@@ -109,15 +118,37 @@ export const authService = {
       };
     }
 
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      try {
+        const raw = window.sessionStorage.getItem('cmp_staff_shared_session_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            token?: string;
+            role?: StaffRole;
+            expiresAt?: string;
+            actor?: AuthenticatedStaffActor;
+          };
+          const valid =
+            Boolean(parsed?.token) &&
+            (!parsed.expiresAt || new Date(parsed.expiresAt).getTime() > Date.now());
+          if (valid && parsed.actor) {
+            return parsed.actor;
+          }
+        }
+      } catch {
+        // ignore corrupt shared session JSON
+      }
+    }
+
     const cached = getCachedActor();
-    if (cached) return cached;
+    if (cached && cached.authType !== 'access_code') return cached;
 
     if (this.getStoredAccessCode('front_office')) {
       return {
         authType: 'access_code',
         userId: null,
         email: null,
-        fullName: 'Front Office Staff',
+        fullName: 'Front Office Desk',
         role: 'manager',
       };
     }
@@ -127,7 +158,7 @@ export const authService = {
         authType: 'access_code',
         userId: null,
         email: null,
-        fullName: 'Gate Staff',
+        fullName: 'Gate Scanner Desk',
         role: 'gate_staff',
       };
     }
@@ -153,6 +184,24 @@ export const authService = {
         }
         await supabase.auth.signOut().catch(() => {});
         setCachedActor(null);
+      }
+    }
+
+    const token = this.getAnyStoredAccessCode();
+    if (token) {
+      try {
+        const res = await invokeEdgeFunction<{
+          valid?: boolean;
+          actor?: AuthenticatedStaffActor;
+        }>('verify-access', { action: 'validate', sessionToken: token }, token);
+        if (res.ok && res.data?.valid && res.data?.actor) {
+          setCachedActor(res.data.actor);
+          return res.data.actor;
+        }
+        this.clearAllAccessCodes();
+        return null;
+      } catch {
+        // Keep current shared actor on transient network failure
       }
     }
 
@@ -184,16 +233,40 @@ export const authService = {
   clearAccessCode(role: StaffRole): void {
     if (typeof window !== 'undefined' && window.sessionStorage) {
       window.sessionStorage.removeItem(getStorageKey(role));
+      try {
+        const raw = window.sessionStorage.getItem('cmp_staff_shared_session_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw) as { role?: StaffRole };
+          if (parsed?.role === role) {
+            window.sessionStorage.removeItem('cmp_staff_shared_session_v1');
+            const cached = getCachedActor();
+            if (cached?.authType === 'access_code') {
+              setCachedActor(null);
+            }
+          }
+        }
+      } catch {
+        window.sessionStorage.removeItem('cmp_staff_shared_session_v1');
+      }
     }
   },
 
   clearAllAccessCodes(): void {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.removeItem('cmp_staff_shared_session_v1');
+    }
     this.clearAccessCode('front_office');
     this.clearAccessCode('gate_scanner');
     setCachedActor(null);
   },
 
   async signOut(): Promise<void> {
+    const token = this.getAnyStoredAccessCode();
+    if (APP_CONFIG.isSupabaseConfigured && token) {
+      await invokeEdgeFunction('verify-access', { action: 'logout', sessionToken: token }, token).catch(
+        () => {}
+      );
+    }
     this.clearAllAccessCodes();
     if (APP_CONFIG.isSupabaseConfigured && supabase) {
       await supabase.auth.signOut().catch(() => {});
@@ -212,6 +285,8 @@ export const authService = {
       emitAuthStateChanged();
       return this.getCurrentActor()!;
     }
+
+    this.clearAllAccessCodes();
 
     const { data, error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
@@ -300,28 +375,49 @@ export const authService = {
       return;
     }
 
-    const res = await invokeEdgeFunction<VerifyAccessResponse>(
-      'verify-access',
-      { role, accessCode: trimmed },
-      trimmed
-    );
+    const res = await invokeEdgeFunction<{
+      valid?: boolean;
+      role?: StaffRole;
+      app_role?: AppUserRole;
+      session_token?: string;
+      expires_at?: string;
+      actor?: AuthenticatedStaffActor;
+      message?: string;
+      code?: string;
+    }>('verify-access', { role, accessCode: trimmed });
 
-    if (!res.ok || !res.data?.valid) {
+    if (!res.ok || !res.data?.valid || !res.data?.session_token) {
       throw new AccessUnauthorizedError(
         res.data?.message || 'Invalid staff access code.',
         res.data?.code || 'INVALID_ACCESS_CODE'
       );
     }
 
+    const resolvedRole: AppUserRole =
+      res.data.app_role ?? (role === 'front_office' ? 'manager' : 'gate_staff');
+    const actor: AuthenticatedStaffActor = res.data.actor ?? {
+      authType: 'access_code',
+      userId: null,
+      email: null,
+      fullName: role === 'front_office' ? 'Front Office Desk' : 'Gate Scanner Desk',
+      role: resolvedRole,
+    };
+
     if (typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.setItem(getStorageKey(role), trimmed);
-      setCachedActor({
-        authType: 'access_code',
-        userId: null,
-        email: null,
-        fullName: role === 'front_office' ? 'Front Office Staff' : 'Gate Staff',
-        role: role === 'front_office' ? 'manager' : 'gate_staff',
-      });
+      window.sessionStorage.setItem(
+        'cmp_staff_shared_session_v1',
+        JSON.stringify({
+          token: res.data.session_token,
+          role,
+          appRole: resolvedRole,
+          expiresAt:
+            res.data.expires_at ?? new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
+          actor,
+        })
+      );
+      window.sessionStorage.removeItem(getStorageKey('front_office'));
+      window.sessionStorage.removeItem(getStorageKey('gate_scanner'));
+      setCachedActor(actor);
     }
   },
 
@@ -415,5 +511,127 @@ export const authService = {
     }
 
     return res.data.staff_member;
+  },
+
+  async deleteStaffMember(userId: string): Promise<void> {
+    if (!APP_CONFIG.isSupabaseConfigured) {
+      return;
+    }
+
+    const res = await invokeEdgeFunction<{ deleted?: boolean; error?: string }>('admin-staff', {
+      action: 'delete',
+      user_id: userId,
+    });
+
+    if (!res.ok || !res.data?.deleted) {
+      throw new Error(res.data?.error || 'Failed to delete staff member.');
+    }
+  },
+
+  async listSharedAccessCodes(): Promise<
+    Array<{
+      role: StaffRole;
+      label: string;
+      app_role: AppUserRole;
+      is_configured: boolean;
+      is_enabled: boolean;
+      code_version: number;
+      updated_at: string | null;
+      updated_by_name: string | null;
+      active_sessions: number;
+    }>
+  > {
+    if (!APP_CONFIG.isSupabaseConfigured) {
+      return [
+        {
+          role: 'front_office',
+          label: 'Front Office Access Code',
+          app_role: 'manager',
+          is_configured: true,
+          is_enabled: true,
+          code_version: 1,
+          updated_at: null,
+          updated_by_name: 'Demo Mode',
+          active_sessions: 0,
+        },
+        {
+          role: 'gate_scanner',
+          label: 'Gate Scanner Access Code',
+          app_role: 'gate_staff',
+          is_configured: true,
+          is_enabled: true,
+          code_version: 1,
+          updated_at: null,
+          updated_by_name: 'Demo Mode',
+          active_sessions: 0,
+        },
+      ];
+    }
+
+    const res = await invokeEdgeFunction<{
+      access_codes?: Array<{
+        role: StaffRole;
+        label: string;
+        app_role: AppUserRole;
+        is_configured: boolean;
+        is_enabled: boolean;
+        code_version: number;
+        updated_at: string | null;
+        updated_by_name: string | null;
+        active_sessions: number;
+      }>;
+      error?: string;
+    }>('admin-staff', { action: 'access_codes_status' });
+
+    if (!res.ok) {
+      throw new Error(res.data?.error || 'Failed to load shared access code settings.');
+    }
+
+    return res.data?.access_codes ?? [];
+  },
+
+  async rotateSharedAccessCode(
+    role: StaffRole,
+    newCode: string
+  ): Promise<{ code_version: number; revoked_sessions: number }> {
+    if (!APP_CONFIG.isSupabaseConfigured) {
+      return { code_version: 1, revoked_sessions: 0 };
+    }
+
+    const res = await invokeEdgeFunction<{
+      rotated?: boolean;
+      code_version?: number;
+      revoked_sessions?: number;
+      error?: string;
+    }>('admin-staff', {
+      action: 'rotate_access_code',
+      role,
+      new_code: newCode.trim(),
+    });
+
+    if (!res.ok || !res.data?.rotated) {
+      throw new Error(res.data?.error || 'Failed to update shared access code.');
+    }
+
+    return {
+      code_version: res.data.code_version ?? 1,
+      revoked_sessions: res.data.revoked_sessions ?? 0,
+    };
+  },
+
+  async toggleSharedAccessCode(role: StaffRole, isEnabled: boolean): Promise<void> {
+    if (!APP_CONFIG.isSupabaseConfigured) {
+      return;
+    }
+
+    const res = await invokeEdgeFunction<{ updated?: boolean; error?: string }>('admin-staff', {
+      action: 'toggle_access_code',
+      role,
+      is_enabled: isEnabled,
+    });
+
+    if (!res.ok || !res.data?.updated) {
+      throw new Error(res.data?.error || 'Failed to toggle access code state.');
+    }
   },
 };

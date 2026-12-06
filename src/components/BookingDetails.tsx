@@ -524,7 +524,7 @@ export function BookingDetails({
           >
             <AlertTriangle className="mx-auto h-9 w-9 text-rose-600" />
             <p className="text-lg font-extrabold tracking-wide text-rose-900">
-              ALL TICKETS ALREADY REDEEMED
+              ALREADY REDEEMED — ENTRY DENIED (GUEST LIMIT REACHED)
             </p>
             <p className="text-sm text-rose-800">
               All {booking.total_tickets} ticket(s) for this booking have already been admitted.

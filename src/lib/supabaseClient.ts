@@ -32,14 +32,32 @@ export interface EdgeFunctionResponse<T> {
   data: T;
 }
 
+const SHARED_SESSION_STORAGE_KEY = 'cmp_staff_shared_session_v1';
+
+function readStoredStaffSessionToken(): string | null {
+  if (typeof window === 'undefined' || !window.sessionStorage) return null;
+  try {
+    const raw = window.sessionStorage.getItem(SHARED_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { token?: string; expiresAt?: string };
+    if (!parsed?.token) return null;
+    if (parsed.expiresAt && new Date(parsed.expiresAt).getTime() <= Date.now()) {
+      return null;
+    }
+    return parsed.token;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Calls a Supabase Edge Function with the publishable key, active Supabase Auth
- * user JWT (if signed in), and optional legacy staff access code.
+ * user JWT (if signed in), or short-lived shared staff session token.
  */
 export async function invokeEdgeFunction<T>(
   functionName: string,
   payload: Record<string, unknown>,
-  accessCode?: string | null
+  staffSessionToken?: string | null
 ): Promise<EdgeFunctionResponse<T>> {
   if (!APP_CONFIG.isSupabaseConfigured) {
     throw new Error('Supabase is not configured. Cannot call Edge Function in Demo Mode.');
@@ -62,8 +80,13 @@ export async function invokeEdgeFunction<T>(
     }
   }
 
-  if (accessCode) {
-    headers['x-access-code'] = accessCode;
+  if (!headers['x-user-jwt'] && functionName !== 'verify-access') {
+    const token = staffSessionToken || readStoredStaffSessionToken();
+    if (token) {
+      headers['x-staff-session'] = token;
+    }
+  } else if (functionName === 'verify-access' && staffSessionToken) {
+    headers['x-staff-session'] = staffSessionToken;
   }
 
   const response = await fetch(endpoint, {

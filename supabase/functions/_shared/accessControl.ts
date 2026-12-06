@@ -1,6 +1,11 @@
 import { getSupabaseAdmin } from './supabaseAdmin.ts';
+import {
+  constantTimeEquals,
+  hashSessionToken,
+  type SharedAccessRole,
+} from './accessCodeCrypto.ts';
 
-export type StaffRole = 'front_office' | 'gate_scanner';
+export type StaffRole = SharedAccessRole;
 export type AppUserRole = 'admin' | 'manager' | 'gate_staff';
 
 export interface AuthenticatedActor {
@@ -9,20 +14,6 @@ export interface AuthenticatedActor {
   email: string | null;
   fullName: string;
   role: AppUserRole;
-}
-
-function constantTimeEquals(a: string, b: string): boolean {
-  const encoder = new TextEncoder();
-  const bufA = encoder.encode(a);
-  const bufB = encoder.encode(b);
-  if (bufA.length !== bufB.length) {
-    return false;
-  }
-  let mismatch = 0;
-  for (let i = 0; i < bufA.length; i++) {
-    mismatch |= bufA[i] ^ bufB[i];
-  }
-  return mismatch === 0;
 }
 
 export function verifyRoleAccessCode(
@@ -65,33 +56,15 @@ export function verifyRoleAccessCode(
 }
 
 export async function isLegacyAccessCodeAllowed(): Promise<boolean> {
-  const envOverride = Deno.env.get('ALLOW_LEGACY_ACCESS_CODES')?.trim().toLowerCase();
-  if (envOverride === 'true') return true;
-  if (envOverride === 'false') return false;
-
-  // Automatically disable shared access code fallback once individual staff accounts exist
-  try {
-    const supabase = getSupabaseAdmin();
-    const { count, error } = await supabase
-      .from('staff_profiles')
-      .select('user_id', { count: 'exact', head: true })
-      .eq('is_active', true);
-
-    if (error) {
-      // staff_profiles not migrated yet -> allow transition until Auth table is deployed
-      return true;
-    }
-
-    return (count ?? 0) === 0;
-  } catch {
-    return false;
-  }
+  return true;
 }
 
 /**
- * Authorizes a request via Supabase Auth user JWT (`x-user-jwt` or Bearer JWT).
- * Legacy `x-access-code` is only permitted if explicitly enabled or before any
- * staff_profiles accounts exist, and never permitted when allowAccessCodeFallback=false.
+ * Validates either an active individual staff Supabase JWT (`x-user-jwt` or Bearer JWT)
+ * OR a revocable, short-lived shared-access session token (`x-staff-session`) issued by
+ * verify-access after validating a salted-hash access code.
+ * Shared sessions are strictly denied on endpoints specifying allowAccessCodeFallback=false
+ * (such as Admin staff management and database resets).
  */
 export async function authorizeStaffRequest(
   req: Request,
@@ -181,75 +154,102 @@ export async function authorizeStaffRequest(
     };
   }
 
-  const accessCode = req.headers.get('x-access-code');
-  if (!allowAccessCodeFallback || !accessCode) {
+  const staffSessionToken = req.headers.get('x-staff-session')?.trim();
+  if (!staffSessionToken) {
     return {
       ok: false,
       status: 401,
       code: 'AUTH_REQUIRED',
-      message: 'Please sign in with an authorized staff account.',
+      message: 'Please sign in with an authorized staff account or shared access code.',
     };
   }
 
-  const legacyAllowed = await isLegacyAccessCodeAllowed();
-  if (!legacyAllowed) {
+  const supabase = getSupabaseAdmin();
+  const tokenHash = await hashSessionToken(staffSessionToken);
+  const { data: session, error: sessionErr } = await supabase
+    .from('shared_access_sessions')
+    .select('*')
+    .eq('token_hash', tokenHash)
+    .maybeSingle();
+
+  if (sessionErr || !session) {
     return {
       ok: false,
       status: 401,
-      code: 'LEGACY_CODE_DISABLED',
-      message:
-        'Shared access codes are disabled because individual staff accounts are active. Sign in with your staff email and password.',
+      code: 'INVALID_SESSION',
+      message: 'Your shared access session is invalid. Please sign in again.',
     };
   }
 
-  const foCheck = verifyRoleAccessCode('front_office', accessCode);
-  if (foCheck.ok) {
-    if (!allowedRoles.includes('manager') && !allowedRoles.includes('admin')) {
-      return {
-        ok: false,
-        status: 403,
-        code: 'FORBIDDEN_ROLE',
-        message: 'Insufficient role privileges.',
-      };
-    }
+  if (session.revoked_at) {
     return {
-      ok: true,
-      actor: {
-        authType: 'access_code',
-        userId: null,
-        email: null,
-        fullName: 'Front Office Staff (Transition)',
-        role: 'manager',
-      },
+      ok: false,
+      status: 401,
+      code: 'SESSION_REVOKED',
+      message: 'Your access session has been revoked or signed out. Please sign in again.',
     };
   }
 
-  const gsCheck = verifyRoleAccessCode('gate_scanner', accessCode);
-  if (gsCheck.ok) {
-    if (!allowedRoles.includes('gate_staff')) {
-      return {
-        ok: false,
-        status: 403,
-        code: 'FORBIDDEN_ROLE',
-        message: 'Gate Scanner access code cannot perform administrative operations.',
-      };
-    }
+  if (new Date(session.expires_at).getTime() <= Date.now()) {
     return {
-      ok: true,
-      actor: {
-        authType: 'access_code',
-        userId: null,
-        email: null,
-        fullName: 'Gate Staff (Transition)',
-        role: 'gate_staff',
-      },
+      ok: false,
+      status: 401,
+      code: 'SESSION_EXPIRED',
+      message: 'Your shift session has expired. Please re-enter the shared access code.',
     };
+  }
+
+  const { data: codeRow } = await supabase
+    .from('shared_access_codes')
+    .select('code_version, is_enabled')
+    .eq('role', session.role)
+    .maybeSingle();
+
+  if (!codeRow || !codeRow.is_enabled || codeRow.code_version !== session.code_version) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'SESSION_REVOKED',
+      message: 'The shared access code was rotated or disabled by Admin. Please sign in again.',
+    };
+  }
+
+  const appRole = session.app_role as AppUserRole;
+
+  if (!allowAccessCodeFallback) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'FORBIDDEN_ROLE',
+      message: 'Shared access sessions cannot perform Owner Admin operations.',
+    };
+  }
+
+  if (!allowedRoles.includes(appRole)) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'FORBIDDEN_ROLE',
+      message: `Role "${appRole}" is not permitted to perform this operation.`,
+    };
+  }
+
+  const lastUsedMs = session.last_used_at ? new Date(session.last_used_at).getTime() : 0;
+  if (Date.now() - lastUsedMs > 60_000) {
+    await supabase
+      .from('shared_access_sessions')
+      .update({ last_used_at: new Date().toISOString() })
+      .eq('id', session.id);
   }
 
   return {
-    ok: false,
-    status: 401,
-    code: 'AUTH_REQUIRED',
-    message: 'Valid staff sign-in is required.',
+    ok: true,
+    actor: {
+      authType: 'access_code',
+      userId: null,
+      email: null,
+      fullName: session.role === 'front_office' ? 'Front Office Desk' : 'Gate Scanner Desk',
+      role: appRole,
+    },
   };
 }

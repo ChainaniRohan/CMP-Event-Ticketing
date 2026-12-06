@@ -119,10 +119,8 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'Method not allowed' }, 405);
   }
 
-  // Strictly Admin and Manager ONLY — Gate Staff cannot view or mutate Potential Customers
-  const auth = await authorizeStaffRequest(req, ['admin', 'manager'], {
-    allowAccessCodeFallback: false,
-  });
+  // Admin and Manager (including Front Office shared session) ONLY — Gate Staff cannot view or mutate Potential Customers
+  const auth = await authorizeStaffRequest(req, ['admin', 'manager']);
   if (!auth.ok) {
     return jsonResponse({ error: auth.message, code: auth.code }, auth.status);
   }

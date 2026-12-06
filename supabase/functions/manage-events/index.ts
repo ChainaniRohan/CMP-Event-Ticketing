@@ -159,6 +159,22 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ event: data }, 200);
     }
 
+    if (action === 'delete') {
+      const adminAuth = await authorizeStaffRequest(req, ['admin'], {
+        allowAccessCodeFallback: false,
+      });
+      if (!adminAuth.ok) {
+        return jsonResponse({ error: adminAuth.message, code: adminAuth.code }, adminAuth.status);
+      }
+      return jsonResponse(
+        {
+          error: 'Deleting events directly is restricted to Owner Admin database operations.',
+          code: 'EVENT_DELETE_RESTRICTED',
+        },
+        403
+      );
+    }
+
     return jsonResponse({ error: 'Unsupported action.' }, 400);
   } catch (err) {
     console.error('manage-events error:', err);

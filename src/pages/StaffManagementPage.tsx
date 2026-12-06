@@ -9,7 +9,9 @@ import {
   UserX,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { Trash2 } from 'lucide-react';
 import { ResetEventDataPanel } from '../components/ResetEventDataPanel';
+import { SharedAccessCodesPanel } from '../components/SharedAccessCodesPanel';
 import { StaffAccessGate } from '../components/StaffAccessGate';
 import { APP_CONFIG } from '../lib/config';
 import { authService, ROLE_PERMISSIONS } from '../services/authService';
@@ -284,6 +286,23 @@ export function StaffManagementPage() {
                           {m.is_active ? <UserX className="h-3.5 w-3.5" /> : <UserCheck className="h-3.5 w-3.5" />}
                           <span>{m.is_active ? 'Deactivate' : 'Activate'}</span>
                         </button>
+
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!window.confirm(`Permanently remove staff account ${m.email}?`)) return;
+                            try {
+                              await authService.deleteStaffMember(m.user_id);
+                              await loadData(true);
+                            } catch (err) {
+                              setError(err instanceof Error ? err.message : 'Failed to remove staff account.');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Remove</span>
+                        </button>
                       </>
                     )}
                   </div>
@@ -327,6 +346,8 @@ export function StaffManagementPage() {
           </section>
         </div>
       )}
+
+      <SharedAccessCodesPanel />
 
       <ResetEventDataPanel onResetComplete={() => void loadData(true)} />
     </main>

@@ -36,19 +36,6 @@ export function DashboardPage() {
       dateTo: dateToIso,
     });
 
-  if (APP_CONFIG.isSupabaseConfigured && needsUnlock) {
-    return (
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        <StaffAccessGate
-          role="any"
-          title="Staff Dashboard Sign In"
-          description="Sign in with an Admin or Manager account to view Hotel CM Park management analytics and live check-ins."
-          onUnlocked={markUnlocked}
-        />
-      </main>
-    );
-  }
-
   if (!canView) {
     return (
       <main className="mx-auto max-w-xl px-4 py-12 text-center">
@@ -65,6 +52,19 @@ export function DashboardPage() {
             <span>Go to Gate Scanner</span>
           </Link>
         </div>
+      </main>
+    );
+  }
+
+  if (APP_CONFIG.isSupabaseConfigured && needsUnlock) {
+    return (
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        <StaffAccessGate
+          role="front_office"
+          title="Staff Dashboard Sign In"
+          description="Sign in with Front Office or Owner Admin access to view Hotel CM Park management analytics and live check-ins."
+          onUnlocked={markUnlocked}
+        />
       </main>
     );
   }

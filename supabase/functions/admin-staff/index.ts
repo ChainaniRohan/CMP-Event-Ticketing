@@ -1,9 +1,13 @@
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import {
   authorizeStaffRequest,
-  verifyRoleAccessCode,
   type AppUserRole,
 } from '../_shared/accessControl.ts';
+import {
+  ensureAccessCodeRecord,
+  hashAccessCode,
+  type SharedAccessRole,
+} from '../_shared/accessCodeCrypto.ts';
 import { getSupabaseAdmin } from '../_shared/supabaseAdmin.ts';
 
 const VALID_ROLES = new Set<AppUserRole>(['admin', 'manager', 'gate_staff']);
@@ -240,6 +244,197 @@ Deno.serve(async (req: Request) => {
       });
 
       return jsonResponse({ staff_member: updated }, 200);
+    }
+
+    if (action === 'delete') {
+      const userId = typeof body?.user_id === 'string' ? body.user_id.trim() : '';
+      if (!userId) {
+        return jsonResponse({ error: 'user_id is required.' }, 400);
+      }
+
+      if (userId === adminAuth.actor.userId) {
+        return jsonResponse({ error: 'Owner Admin cannot delete their own active account.' }, 403);
+      }
+
+      const { data: targetProfile, error: targetErr } = await supabase
+        .from('staff_profiles')
+        .select('user_id, email, full_name, role')
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (targetErr) {
+        return jsonResponse({ error: targetErr.message }, 500);
+      }
+
+      if (targetProfile?.role === 'admin') {
+        return jsonResponse(
+          { error: 'Admin accounts are protected and cannot be deleted from Staff Management.', code: 'ADMIN_ROLE_LOCKED' },
+          403
+        );
+      }
+
+      const { error: deleteAuthErr } = await supabase.auth.admin.deleteUser(userId);
+      if (deleteAuthErr && !/not found|User not found/i.test(deleteAuthErr.message ?? '')) {
+        return jsonResponse({ error: deleteAuthErr.message || 'Failed to delete Auth user.' }, 400);
+      }
+
+      // Ensure profile is removed cleanly even if Auth user was already orphaned
+      await supabase.from('staff_profiles').delete().eq('user_id', userId);
+
+      await supabase.from('staff_activity_logs').insert({
+        staff_user_id: adminAuth.actor.userId,
+        staff_name: adminAuth.actor.fullName,
+        staff_role: adminAuth.actor.role,
+        action: 'DELETE_STAFF',
+        target_type: 'staff',
+        target_id: targetProfile?.email || userId,
+        details: { deleted_user_id: userId, deleted_role: targetProfile?.role ?? null },
+      });
+
+      return jsonResponse({ deleted: true, user_id: userId }, 200);
+    }
+
+    if (action === 'access_codes_status') {
+      const roles: SharedAccessRole[] = ['front_office', 'gate_scanner'];
+      const statuses = await Promise.all(
+        roles.map(async (role) => {
+          const rec = await ensureAccessCodeRecord(supabase, role);
+          const { count } = await supabase
+            .from('shared_access_sessions')
+            .select('id', { count: 'exact', head: true })
+            .eq('role', role)
+            .is('revoked_at', null)
+            .gt('expires_at', new Date().toISOString());
+
+          return {
+            role,
+            label: role === 'front_office' ? 'Front Office Access Code' : 'Gate Scanner Access Code',
+            app_role: role === 'front_office' ? 'manager' : 'gate_staff',
+            is_configured: Boolean(rec),
+            is_enabled: rec?.is_enabled ?? false,
+            code_version: rec?.code_version ?? 0,
+            updated_at: rec?.updated_at ?? null,
+            updated_by_name: rec?.updated_by_name ?? null,
+            active_sessions: count ?? 0,
+          };
+        })
+      );
+
+      return jsonResponse({ access_codes: statuses }, 200);
+    }
+
+    if (action === 'rotate_access_code') {
+      const role = body?.role as SharedAccessRole;
+      const newCode = typeof body?.new_code === 'string' ? body.new_code.trim() : '';
+      if (role !== 'front_office' && role !== 'gate_scanner') {
+        return jsonResponse({ error: 'Invalid shared access role.' }, 400);
+      }
+      if (newCode.length < 6) {
+        return jsonResponse({ error: 'Access code must be at least 6 characters long.' }, 400);
+      }
+
+      const existing = await ensureAccessCodeRecord(supabase, role);
+      const nextVersion = (existing?.code_version ?? 0) + 1;
+      const { salt, hash } = await hashAccessCode(newCode);
+      const nowIso = new Date().toISOString();
+
+      const { error: upsertErr } = await supabase.from('shared_access_codes').upsert(
+        {
+          role,
+          code_salt: salt,
+          code_hash: hash,
+          code_version: nextVersion,
+          is_enabled: true,
+          updated_at: nowIso,
+          updated_by: adminAuth.actor.userId,
+          updated_by_name: adminAuth.actor.fullName,
+        },
+        { onConflict: 'role' }
+      );
+
+      if (upsertErr) {
+        return jsonResponse({ error: upsertErr.message || 'Failed to update access code.' }, 500);
+      }
+
+      const { data: revokedRows } = await supabase
+        .from('shared_access_sessions')
+        .update({ revoked_at: nowIso })
+        .eq('role', role)
+        .is('revoked_at', null)
+        .select('id');
+
+      await supabase.from('shared_access_attempts').delete().eq('role', role);
+
+      await supabase.from('staff_activity_logs').insert({
+        staff_user_id: adminAuth.actor.userId,
+        staff_name: adminAuth.actor.fullName,
+        staff_role: adminAuth.actor.role,
+        action: 'ROTATE_ACCESS_CODE',
+        target_type: 'shared_access_code',
+        target_id: role,
+        details: { code_version: nextVersion, revoked_sessions: revokedRows?.length ?? 0 },
+      });
+
+      return jsonResponse(
+        {
+          rotated: true,
+          role,
+          code_version: nextVersion,
+          revoked_sessions: revokedRows?.length ?? 0,
+        },
+        200
+      );
+    }
+
+    if (action === 'toggle_access_code') {
+      const role = body?.role as SharedAccessRole;
+      const isEnabled = Boolean(body?.is_enabled);
+      if (role !== 'front_office' && role !== 'gate_scanner') {
+        return jsonResponse({ error: 'Invalid shared access role.' }, 400);
+      }
+
+      const existing = await ensureAccessCodeRecord(supabase, role);
+      if (!existing) {
+        return jsonResponse(
+          { error: 'Access code must be configured before toggling.' },
+          400
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const { error: toggleErr } = await supabase
+        .from('shared_access_codes')
+        .update({
+          is_enabled: isEnabled,
+          updated_at: nowIso,
+          updated_by: adminAuth.actor.userId,
+          updated_by_name: adminAuth.actor.fullName,
+        })
+        .eq('role', role);
+
+      if (toggleErr) {
+        return jsonResponse({ error: toggleErr.message || 'Failed to update status.' }, 500);
+      }
+
+      if (!isEnabled) {
+        await supabase
+          .from('shared_access_sessions')
+          .update({ revoked_at: nowIso })
+          .eq('role', role)
+          .is('revoked_at', null);
+      }
+
+      await supabase.from('staff_activity_logs').insert({
+        staff_user_id: adminAuth.actor.userId,
+        staff_name: adminAuth.actor.fullName,
+        staff_role: adminAuth.actor.role,
+        action: 'TOGGLE_ACCESS_CODE',
+        target_type: 'shared_access_code',
+        target_id: role,
+        details: { is_enabled: isEnabled },
+      });
+
+      return jsonResponse({ updated: true, role, is_enabled: isEnabled }, 200);
     }
 
     return jsonResponse({ error: 'Unsupported action.' }, 400);

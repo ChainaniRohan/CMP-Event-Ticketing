@@ -31,7 +31,27 @@ Deno.serve(async (req: Request) => {
         .eq('is_active', true);
 
       if (error) {
-        return jsonResponse({ needs_bootstrap: true, table_ready: false }, 200);
+        console.error('admin-staff bootstrap_status error:', {
+          code: error.code ?? null,
+          message: error.message ?? 'Unknown database error',
+        });
+
+        const isMissingTable =
+          error.code === 'PGRST205' ||
+          error.code === '42P01' ||
+          /Could not find the table/i.test(error.message ?? '');
+
+        if (isMissingTable) {
+          return jsonResponse({ needs_bootstrap: true, table_ready: false }, 200);
+        }
+
+        return jsonResponse(
+          {
+            error: 'Staff authorization service error. Please verify database permissions.',
+            code: error.code ?? 'STAFF_PROFILE_ERROR',
+          },
+          500
+        );
       }
 
       return jsonResponse({ needs_bootstrap: (count ?? 0) === 0, table_ready: true }, 200);

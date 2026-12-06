@@ -399,7 +399,8 @@ export function BookingDetails({
               </div>
             </div>
 
-            {financials.hasOutstandingBalance && (
+            {financials.hasOutstandingBalance &&
+              (isSupervisor ? (
               <form onSubmit={handleSettleSubmit} className="space-y-3 rounded-xl border border-stone-200 bg-white p-3.5">
                 <div className="flex flex-wrap gap-1.5">
                   <button
@@ -502,7 +503,11 @@ export function BookingDetails({
                   {isSettling ? 'Recording...' : `Record ${settleType === 'payment' ? 'Payment' : settleType === 'discount' ? 'Discount' : 'Waiver'}`}
                 </button>
               </form>
-            )}
+              ) : (
+                <p className="rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-xs font-medium text-charcoal-muted">
+                  Balance settlement and payment adjustments are restricted to Front Office and Owner Admin.
+                </p>
+              ))}
 
             {settleMsg && (
               <p

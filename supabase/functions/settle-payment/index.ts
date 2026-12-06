@@ -14,7 +14,8 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'Method not allowed' }, 405);
   }
 
-  const auth = await authorizeStaffRequest(req, ['admin', 'manager', 'gate_staff']);
+  // Strictly Admin and Manager ONLY — Gate Staff cannot modify or settle payments
+  const auth = await authorizeStaffRequest(req, ['admin', 'manager']);
   if (!auth.ok) {
     return jsonResponse({ error: auth.message, code: auth.code }, auth.status);
   }

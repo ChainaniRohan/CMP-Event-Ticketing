@@ -6,12 +6,14 @@ import {
   Hourglass,
   IndianRupee,
   LogOut,
+  PhoneCall,
   RefreshCw,
   Ticket,
   UserCheck,
   Users,
   XCircle,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import type { DashboardOverview } from '../types/entry';
 import { calculateEntryProgress, formatDateTime, formatINR } from '../utils/formatters';
 
@@ -403,6 +405,81 @@ export function CheckInOverviewSection({
           </div>
         )}
       </div>
+
+      {showFullManagementMetrics && overview.lead_metrics && (
+        <div
+          data-testid="dashboard-lead-metrics"
+          className="cmp-card space-y-4 border-champagne/60 p-5 sm:p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <PhoneCall className="h-4 w-4 text-burgundy" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-charcoal">
+                Potential Customers &amp; Lead Conversion
+              </h3>
+            </div>
+            <Link
+              to="/leads"
+              className="text-xs font-bold text-burgundy underline hover:text-burgundy-dark"
+            >
+              Open Potential Customers CRM →
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
+            <div className="rounded-xl bg-warmwhite p-3 text-center">
+              <p className="text-[10px] font-bold uppercase text-charcoal-muted">Total Leads</p>
+              <p className="mt-1 text-xl font-extrabold text-charcoal">
+                {overview.lead_metrics.total_leads}
+              </p>
+            </div>
+            <div className="rounded-xl bg-rose-50 p-3 text-center">
+              <p className="text-[10px] font-bold uppercase text-rose-800">Hot Leads</p>
+              <p className="mt-1 text-xl font-extrabold text-rose-700">
+                {overview.lead_metrics.hot_leads}
+              </p>
+            </div>
+            <div className="rounded-xl bg-amber-50 p-3 text-center">
+              <p className="text-[10px] font-bold uppercase text-amber-800">Due Today</p>
+              <p className="mt-1 text-xl font-extrabold text-amber-700">
+                {overview.lead_metrics.due_today}
+              </p>
+            </div>
+            <div className="rounded-xl bg-rose-100/70 p-3 text-center">
+              <p className="text-[10px] font-bold uppercase text-rose-900">Overdue</p>
+              <p className="mt-1 text-xl font-extrabold text-rose-800">
+                {overview.lead_metrics.overdue}
+              </p>
+            </div>
+            <div className="rounded-xl bg-emerald-50 p-3 text-center">
+              <p className="text-[10px] font-bold uppercase text-emerald-800">Converted</p>
+              <p className="mt-1 text-xl font-extrabold text-emerald-700">
+                {overview.lead_metrics.confirmed_leads}
+              </p>
+            </div>
+            <div className="rounded-xl bg-champagne-muted p-3 text-center">
+              <p className="text-[10px] font-bold uppercase text-burgundy">Conversion</p>
+              <p className="mt-1 text-xl font-extrabold text-burgundy">
+                {overview.lead_metrics.conversion_rate}%
+              </p>
+            </div>
+          </div>
+
+          {overview.lead_metrics.staff_stats.length > 0 && (
+            <div className="flex flex-wrap gap-2 border-t border-stone-100 pt-3 text-xs">
+              <span className="font-bold text-charcoal-muted">Staff Pipeline:</span>
+              {overview.lead_metrics.staff_stats.map((st) => (
+                <span
+                  key={st.staff_name}
+                  className="rounded-full border border-stone-200 bg-white px-2.5 py-0.5 font-semibold text-charcoal"
+                >
+                  {st.staff_name}: {st.confirmed}/{st.total} converted
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

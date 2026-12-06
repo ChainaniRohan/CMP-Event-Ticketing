@@ -19,8 +19,13 @@ export function DashboardCharts({ bookings, events, recentLogs }: DashboardChart
 
     const ensureBucket = (iso: string) => {
       const date = new Date(iso);
-      const key = Number.isNaN(date.getTime()) ? 'Unknown' : date.toISOString().slice(0, 10);
-      const label = Number.isNaN(date.getTime())
+      const isInvalid = Number.isNaN(date.getTime());
+      const key = isInvalid
+        ? 'Unknown'
+        : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+            date.getDate()
+          ).padStart(2, '0')}`;
+      const label = isInvalid
         ? 'Unknown'
         : new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short' }).format(date);
       if (!map.has(key)) {
@@ -29,14 +34,17 @@ export function DashboardCharts({ bookings, events, recentLogs }: DashboardChart
       return map.get(key)!;
     };
 
+    const activeBookingIds = new Set<string>();
     for (const b of bookings) {
       if ((b.booking_status ?? 'Confirmed') === 'Cancelled') continue;
+      activeBookingIds.add(b.booking_id);
       const bucket = ensureBucket(b.created_at);
       bucket.bookingsCount += 1;
       bucket.guestsCount += b.total_tickets;
     }
 
     for (const log of recentLogs) {
+      if (bookings.length > 0 && !activeBookingIds.has(log.booking_id)) continue;
       const bucket = ensureBucket(log.entry_time);
       bucket.checkInsCount += log.admitted_now;
     }

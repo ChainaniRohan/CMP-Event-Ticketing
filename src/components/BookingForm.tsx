@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   CalendarDays,
   IndianRupee,
@@ -22,10 +22,13 @@ import type {
   PaymentMethod,
   PaymentStatus,
 } from '../types/booking';
-import { validateBookingInput } from '../utils/validation';
+import type { PotentialCustomer } from '../types/leads';
+import { normalizeIndianMobile, validateBookingInput } from '../utils/validation';
 
 interface BookingFormProps {
   events?: HotelEvent[];
+  initialLead?: PotentialCustomer | null;
+  onClearInitialLead?: () => void;
   isSubmitting: boolean;
   serverError: string | null;
   onSubmit: (input: CreateBookingInput) => Promise<void>;
@@ -50,6 +53,8 @@ const INITIAL_FORM = {
 
 export function BookingForm({
   events = [],
+  initialLead = null,
+  onClearInitialLead,
   isSubmitting,
   serverError,
   onSubmit,
@@ -72,6 +77,22 @@ export function BookingForm({
   const [selectedEventId, setSelectedEventId] = useState<string>(() => events[0]?.id ?? '');
   const [comments, setComments] = useState(INITIAL_FORM.comments);
   const [errors, setErrors] = useState<BookingValidationErrors>({});
+
+  useEffect(() => {
+    if (!initialLead) return;
+    setCustomerName(initialLead.customer_name);
+    setMobile(normalizeIndianMobile(initialLead.mobile_number) || initialLead.mobile_number);
+    setTotalTickets(Math.max(1, Math.min(100, initialLead.interested_guests || 1)));
+    if (initialLead.event_id) {
+      setSelectedEventId(initialLead.event_id);
+    }
+    if (initialLead.budget_quoted !== null && initialLead.budget_quoted !== undefined) {
+      setTotalAmount(String(initialLead.budget_quoted));
+    }
+    if (initialLead.notes) {
+      setComments(initialLead.notes);
+    }
+  }, [initialLead]);
 
   const selectedEvent = events.find((e) => e.id === (selectedEventId || events[0]?.id));
 
@@ -121,6 +142,7 @@ export function BookingForm({
       booking_status: bookingStatus,
       meal_preference: mealPreference || null,
       event_id: selectedEventId || events[0]?.id || null,
+      source_lead_id: initialLead?.id ?? null,
       comments,
     };
 
@@ -153,6 +175,27 @@ export function BookingForm({
           Register guest details to generate a non-sequential Booking ID and exclusive QR party pass.
         </p>
       </div>
+
+      {initialLead && (
+        <div
+          data-testid="converting-lead-banner"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-6 py-3 text-xs text-amber-950"
+        >
+          <span>
+            Converting Potential Customer: <strong>{initialLead.customer_name}</strong> (
+            {initialLead.mobile_number})
+          </span>
+          {onClearInitialLead && (
+            <button
+              type="button"
+              onClick={onClearInitialLead}
+              className="font-bold text-burgundy underline"
+            >
+              Unlink Lead
+            </button>
+          )}
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} noValidate className="space-y-5 p-5 sm:p-7">
         {events.length > 0 && (

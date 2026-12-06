@@ -187,8 +187,7 @@ export function StaffManagementPage() {
               className="cmp-input py-2.5 text-sm"
             >
               <option value="gate_staff">Gate Staff (Scanner Only)</option>
-              <option value="manager">Manager (Bookings, Reports, Scanner)</option>
-              <option value="admin">Admin / Owner (Full Access)</option>
+              <option value="manager">Manager (Bookings, Leads, Reports, Scanner)</option>
             </select>
           </div>
 
@@ -249,29 +248,36 @@ export function StaffManagementPage() {
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <select
-                      aria-label={`Role for ${m.full_name}`}
-                      value={m.role}
-                      onChange={(e) => void handleRoleChange(m, e.target.value as AppUserRole)}
-                      className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-charcoal"
-                    >
-                      <option value="admin">Admin</option>
-                      <option value="manager">Manager</option>
-                      <option value="gate_staff">Gate Staff</option>
-                    </select>
+                    {m.role === 'admin' ? (
+                      <span className="rounded-lg border border-champagne bg-champagne-muted px-2.5 py-1.5 text-xs font-bold text-burgundy">
+                        Admin / Owner (Locked)
+                      </span>
+                    ) : (
+                      <>
+                        <select
+                          aria-label={`Role for ${m.full_name}`}
+                          value={m.role}
+                          onChange={(e) => void handleRoleChange(m, e.target.value as AppUserRole)}
+                          className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-charcoal"
+                        >
+                          <option value="manager">Manager</option>
+                          <option value="gate_staff">Gate Staff</option>
+                        </select>
 
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleActive(m)}
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                        m.is_active
-                          ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
-                          : 'border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                      }`}
-                    >
-                      {m.is_active ? <UserX className="h-3.5 w-3.5" /> : <UserCheck className="h-3.5 w-3.5" />}
-                      <span>{m.is_active ? 'Deactivate' : 'Activate'}</span>
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleActive(m)}
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                            m.is_active
+                              ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                              : 'border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                          }`}
+                        >
+                          {m.is_active ? <UserX className="h-3.5 w-3.5" /> : <UserCheck className="h-3.5 w-3.5" />}
+                          <span>{m.is_active ? 'Deactivate' : 'Activate'}</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               ))}

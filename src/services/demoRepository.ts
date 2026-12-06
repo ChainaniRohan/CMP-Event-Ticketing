@@ -22,8 +22,22 @@ import type {
   RedeemTicketResult,
   VerifyTicketResult,
 } from '../types/entry';
+import type {
+  CreateOrUpdateLeadInput,
+  LeadCallHistory,
+  LeadDuplicateMatches,
+  LeadListResponse,
+  LeadMetricsSummary,
+  LogLeadCallInput,
+  PotentialCustomer,
+} from '../types/leads';
 import { getPaymentFinancials } from '../utils/formatters';
-import { normalizeIndianMobile, validateAdmissionQuantity } from '../utils/validation';
+import {
+  getFollowUpBucket,
+  normalizeIndianMobile,
+  normalizeLeadMobileKey,
+  validateAdmissionQuantity,
+} from '../utils/validation';
 
 const BOOKINGS_STORAGE_KEY = 'cmp_nyb_2027_demo_bookings';
 const ENTRY_LOGS_STORAGE_KEY = 'cmp_nyb_2027_demo_entry_logs';
@@ -34,6 +48,8 @@ const ACTIVE_DEMO_USER_KEY = 'cmp_nyb_2027_demo_active_user';
 const PAYMENT_TX_STORAGE_KEY = 'cmp_nyb_2027_demo_payment_tx';
 const REVERSALS_STORAGE_KEY = 'cmp_nyb_2027_demo_reversals';
 const CHECKOUTS_STORAGE_KEY = 'cmp_nyb_2027_demo_checkouts';
+const LEADS_STORAGE_KEY = 'cmp_nyb_2027_demo_leads';
+const LEAD_CALLS_STORAGE_KEY = 'cmp_nyb_2027_demo_lead_calls';
 
 export const CMP_DATA_UPDATED_EVENT = 'cmp:data-updated';
 
@@ -407,6 +423,17 @@ export const demoRepository = {
     return withDemoLock(() => {
       const bookings = readJsonArray<Booking>(BOOKINGS_STORAGE_KEY);
       const events = readJsonArray<HotelEvent>(EVENTS_STORAGE_KEY, [DEFAULT_DEMO_EVENT]);
+      const leads = readJsonArray<PotentialCustomer>(LEADS_STORAGE_KEY);
+
+      if (input.source_lead_id) {
+        const sourceLead = leads.find((l) => l.id === input.source_lead_id);
+        if (!sourceLead) {
+          throw new Error('Source lead not found.');
+        }
+        if (sourceLead.converted_booking_id) {
+          throw new Error(`Lead is already converted to booking ${sourceLead.converted_booking_id}.`);
+        }
+      }
       const targetEventId = input.event_id ?? events[0]?.id ?? DEFAULT_DEMO_EVENT.id;
       const targetEvent = events.find((e) => e.id === targetEventId);
 
@@ -528,6 +555,38 @@ export const demoRepository = {
         customer_name: newBooking.customer_name,
         total_tickets: newBooking.total_tickets,
       });
+
+      if (input.source_lead_id) {
+        const targetIdx = leads.findIndex((l) => l.id === input.source_lead_id);
+        if (targetIdx >= 0) {
+          leads[targetIdx] = {
+            ...leads[targetIdx],
+            lead_status: 'Confirmed',
+            converted_booking_id: newBooking.booking_id,
+            converted_at: now,
+            last_contacted_at: now,
+            updated_at: now,
+          };
+          writeJsonArray(LEADS_STORAGE_KEY, leads);
+
+          const callHistory = readJsonArray<LeadCallHistory>(LEAD_CALLS_STORAGE_KEY);
+          const convCall: LeadCallHistory = {
+            id: generateSecureUUID(),
+            lead_id: input.source_lead_id,
+            call_type: 'Follow-up Note',
+            call_outcome: 'Confirmed Booking',
+            discussion_notes: `Converted lead to booking ${newBooking.booking_id}.`,
+            staff_user_id: actor.user_id,
+            staff_name: actor.full_name,
+            created_at: now,
+          };
+          writeJsonArray(LEAD_CALLS_STORAGE_KEY, [convCall, ...callHistory]);
+          recordDemoActivity('CONVERT_LEAD_TO_BOOKING', 'lead', input.source_lead_id, {
+            booking_id: newBooking.booking_id,
+          });
+        }
+      }
+
       emitDemoDataUpdated();
       return newBooking;
     });
@@ -1001,6 +1060,7 @@ export const demoRepository = {
       recent_logs: recentLogs,
       payment_transactions: allTxs.filter((t) => bookingIds.has(t.booking_id)).slice(0, 100),
       events,
+      lead_metrics: computeDemoLeadMetrics(),
       fetched_at: new Date().toISOString(),
     };
   },
@@ -1249,6 +1309,274 @@ export const demoRepository = {
     });
   },
 
+  async listLeads(): Promise<LeadListResponse> {
+    const leads = readJsonArray<PotentialCustomer>(LEADS_STORAGE_KEY);
+    const calls = readJsonArray<LeadCallHistory>(LEAD_CALLS_STORAGE_KEY);
+    const bookings = readJsonArray<Booking>(BOOKINGS_STORAGE_KEY);
+    const staff = readJsonArray<StaffProfile>(STAFF_STORAGE_KEY, DEFAULT_DEMO_STAFF).filter(
+      (s) => s.is_active && (s.role === 'admin' || s.role === 'manager')
+    );
+
+    const callCounts: Record<string, number> = {};
+    for (const c of calls) {
+      callCounts[c.lead_id] = (callCounts[c.lead_id] ?? 0) + 1;
+    }
+
+    const bookingsByMobile: Record<
+      string,
+      Array<{ booking_id: string; booking_status: string; customer_name: string }>
+    > = {};
+    const bookingStatusById: Record<string, { booking_id: string; booking_status: string }> = {};
+    for (const b of bookings) {
+      bookingStatusById[b.booking_id] = {
+        booking_id: b.booking_id,
+        booking_status: b.booking_status ?? 'Confirmed',
+      };
+      if (!bookingsByMobile[b.mobile]) bookingsByMobile[b.mobile] = [];
+      bookingsByMobile[b.mobile].push({
+        booking_id: b.booking_id,
+        booking_status: b.booking_status ?? 'Confirmed',
+        customer_name: b.customer_name,
+      });
+    }
+
+    return {
+      leads,
+      assignable_staff: staff.map((s) => ({
+        user_id: s.user_id,
+        full_name: s.full_name,
+        role: s.role,
+        is_active: s.is_active,
+      })),
+      call_counts: callCounts,
+      bookings_by_mobile: bookingsByMobile,
+      booking_status_by_id: bookingStatusById,
+      summary: computeDemoLeadMetrics(),
+    };
+  },
+
+  async checkLeadDuplicates(
+    mobileNumber: string,
+    excludeLeadId?: string | null
+  ): Promise<LeadDuplicateMatches> {
+    const norm = normalizeLeadMobileKey(mobileNumber);
+    if (!norm) return { other_leads: [], existing_bookings: [] };
+    const leads = readJsonArray<PotentialCustomer>(LEADS_STORAGE_KEY);
+    const bookings = readJsonArray<Booking>(BOOKINGS_STORAGE_KEY);
+    return {
+      other_leads: leads
+        .filter((l) => l.normalized_mobile === norm && l.id !== excludeLeadId)
+        .map((l) => ({
+          id: l.id,
+          customer_name: l.customer_name,
+          mobile_number: l.mobile_number,
+          lead_status: l.lead_status,
+          converted_booking_id: l.converted_booking_id,
+          event_id: l.event_id,
+          created_at: l.created_at,
+        })),
+      existing_bookings: bookings
+        .filter((b) => b.mobile === norm)
+        .map((b) => ({
+          booking_id: b.booking_id,
+          customer_name: b.customer_name,
+          mobile: b.mobile,
+          booking_status: b.booking_status,
+          payment_status: b.payment_status,
+          event_id: b.event_id,
+          total_tickets: b.total_tickets,
+          created_at: b.created_at,
+        })),
+    };
+  },
+
+  async getLeadDetails(leadId: string): Promise<{
+    lead: PotentialCustomer;
+    call_history: LeadCallHistory[];
+    duplicate_matches: LeadDuplicateMatches;
+  }> {
+    const leads = readJsonArray<PotentialCustomer>(LEADS_STORAGE_KEY);
+    const lead = leads.find((l) => l.id === leadId);
+    if (!lead) throw new Error('Lead not found.');
+    const calls = readJsonArray<LeadCallHistory>(LEAD_CALLS_STORAGE_KEY).filter(
+      (c) => c.lead_id === leadId
+    );
+    const duplicate_matches = await this.checkLeadDuplicates(lead.mobile_number, lead.id);
+    return { lead, call_history: calls, duplicate_matches };
+  },
+
+  async createLead(
+    input: CreateOrUpdateLeadInput
+  ): Promise<{ lead: PotentialCustomer; duplicate_matches: LeadDuplicateMatches }> {
+    return withDemoLock(() => {
+      const leads = readJsonArray<PotentialCustomer>(LEADS_STORAGE_KEY);
+      const staff = readJsonArray<StaffProfile>(STAFF_STORAGE_KEY, DEFAULT_DEMO_STAFF);
+      const bookings = readJsonArray<Booking>(BOOKINGS_STORAGE_KEY);
+      const actor = this.getActiveDemoStaff();
+      const now = new Date().toISOString();
+      const norm = normalizeLeadMobileKey(input.mobile_number);
+      const assignedStaff = input.assigned_staff_id
+        ? staff.find((s) => s.user_id === input.assigned_staff_id)
+        : null;
+
+      const created: PotentialCustomer = {
+        id: generateSecureUUID(),
+        customer_name: input.customer_name.trim(),
+        mobile_number: input.mobile_number.trim(),
+        normalized_mobile: norm,
+        alternate_mobile: input.alternate_mobile?.trim() || null,
+        email: input.email?.trim() || null,
+        source: input.source,
+        event_id: input.event_id ?? null,
+        interested_guests: Number(input.interested_guests) || 1,
+        budget_quoted:
+          input.budget_quoted !== undefined && input.budget_quoted !== null
+            ? Number(input.budget_quoted)
+            : null,
+        lead_status: input.lead_status || 'New Lead',
+        assigned_staff_id: input.assigned_staff_id || null,
+        assigned_staff_name: assignedStaff?.full_name ?? null,
+        next_follow_up_at: input.next_follow_up_at || null,
+        last_contacted_at: null,
+        notes: input.notes?.trim() || null,
+        converted_booking_id: null,
+        converted_at: null,
+        created_by: actor.user_id,
+        created_at: now,
+        updated_at: now,
+      };
+
+      const duplicate_matches: LeadDuplicateMatches = {
+        other_leads: leads.filter((l) => l.normalized_mobile === norm),
+        existing_bookings: bookings
+          .filter((b) => b.mobile === norm)
+          .map((b) => ({
+            booking_id: b.booking_id,
+            customer_name: b.customer_name,
+            mobile: b.mobile,
+            booking_status: b.booking_status,
+            payment_status: b.payment_status,
+            event_id: b.event_id,
+            total_tickets: b.total_tickets,
+            created_at: b.created_at,
+          })),
+      };
+
+      writeJsonArray(LEADS_STORAGE_KEY, [created, ...leads]);
+      recordDemoActivity('CREATE_LEAD', 'lead', created.id, {
+        customer_name: created.customer_name,
+        lead_status: created.lead_status,
+      });
+      emitDemoDataUpdated();
+      return { lead: created, duplicate_matches };
+    });
+  },
+
+  async updateLead(
+    input: CreateOrUpdateLeadInput & { id: string }
+  ): Promise<{ lead: PotentialCustomer; duplicate_matches: LeadDuplicateMatches }> {
+    return withDemoLock(() => {
+      const leads = readJsonArray<PotentialCustomer>(LEADS_STORAGE_KEY);
+      const idx = leads.findIndex((l) => l.id === input.id);
+      if (idx < 0) throw new Error('Lead not found.');
+      const staff = readJsonArray<StaffProfile>(STAFF_STORAGE_KEY, DEFAULT_DEMO_STAFF);
+      const bookings = readJsonArray<Booking>(BOOKINGS_STORAGE_KEY);
+      const norm = normalizeLeadMobileKey(input.mobile_number);
+      const assignedStaff = input.assigned_staff_id
+        ? staff.find((s) => s.user_id === input.assigned_staff_id)
+        : null;
+      const updated: PotentialCustomer = {
+        ...leads[idx],
+        customer_name: input.customer_name.trim(),
+        mobile_number: input.mobile_number.trim(),
+        normalized_mobile: norm,
+        alternate_mobile: input.alternate_mobile?.trim() || null,
+        email: input.email?.trim() || null,
+        source: input.source,
+        event_id: input.event_id ?? null,
+        interested_guests: Number(input.interested_guests) || 1,
+        budget_quoted:
+          input.budget_quoted !== undefined && input.budget_quoted !== null
+            ? Number(input.budget_quoted)
+            : null,
+        lead_status: input.lead_status,
+        assigned_staff_id: input.assigned_staff_id || null,
+        assigned_staff_name: assignedStaff?.full_name ?? null,
+        next_follow_up_at: input.next_follow_up_at || null,
+        notes: input.notes?.trim() || null,
+        updated_at: new Date().toISOString(),
+      };
+      leads[idx] = updated;
+      writeJsonArray(LEADS_STORAGE_KEY, leads);
+      recordDemoActivity('UPDATE_LEAD', 'lead', updated.id, {
+        customer_name: updated.customer_name,
+        lead_status: updated.lead_status,
+      });
+      emitDemoDataUpdated();
+      return {
+        lead: updated,
+        duplicate_matches: {
+          other_leads: leads.filter((l) => l.normalized_mobile === norm && l.id !== updated.id),
+          existing_bookings: bookings
+            .filter((b) => b.mobile === norm)
+            .map((b) => ({
+              booking_id: b.booking_id,
+              customer_name: b.customer_name,
+              mobile: b.mobile,
+              booking_status: b.booking_status,
+              payment_status: b.payment_status,
+              event_id: b.event_id,
+              total_tickets: b.total_tickets,
+              created_at: b.created_at,
+            })),
+        },
+      };
+    });
+  },
+
+  async logLeadCall(
+    input: LogLeadCallInput
+  ): Promise<{ call_entry: LeadCallHistory; lead: PotentialCustomer }> {
+    return withDemoLock(() => {
+      const leads = readJsonArray<PotentialCustomer>(LEADS_STORAGE_KEY);
+      const idx = leads.findIndex((l) => l.id === input.lead_id);
+      if (idx < 0) throw new Error('Lead not found.');
+      const actor = this.getActiveDemoStaff();
+      const now = new Date().toISOString();
+      const callEntry: LeadCallHistory = {
+        id: generateSecureUUID(),
+        lead_id: input.lead_id,
+        call_type: input.call_type,
+        call_outcome: input.call_outcome,
+        discussion_notes: input.discussion_notes?.trim() || null,
+        next_follow_up_at: input.next_follow_up_at || null,
+        staff_user_id: actor.user_id,
+        staff_name: actor.full_name,
+        created_at: now,
+      };
+      const calls = readJsonArray<LeadCallHistory>(LEAD_CALLS_STORAGE_KEY);
+      writeJsonArray(LEAD_CALLS_STORAGE_KEY, [callEntry, ...calls]);
+
+      leads[idx] = {
+        ...leads[idx],
+        last_contacted_at: now,
+        next_follow_up_at:
+          input.next_follow_up_at !== undefined
+            ? input.next_follow_up_at
+            : leads[idx].next_follow_up_at,
+        lead_status: input.next_lead_status ?? leads[idx].lead_status,
+        updated_at: now,
+      };
+      writeJsonArray(LEADS_STORAGE_KEY, leads);
+      recordDemoActivity('LOG_LEAD_CALL', 'lead', input.lead_id, {
+        call_type: input.call_type,
+        call_outcome: input.call_outcome,
+      });
+      emitDemoDataUpdated();
+      return { call_entry: callEntry, lead: leads[idx] };
+    });
+  },
+
   clearAll(): void {
     const storage = getStorage();
     storage.removeItem(BOOKINGS_STORAGE_KEY);
@@ -1258,6 +1586,46 @@ export const demoRepository = {
     storage.removeItem(PAYMENT_TX_STORAGE_KEY);
     storage.removeItem(REVERSALS_STORAGE_KEY);
     storage.removeItem(CHECKOUTS_STORAGE_KEY);
+    storage.removeItem(LEADS_STORAGE_KEY);
+    storage.removeItem(LEAD_CALLS_STORAGE_KEY);
     emitDemoDataUpdated();
   },
 };
+
+function computeDemoLeadMetrics(): LeadMetricsSummary {
+  const leads = readJsonArray<PotentialCustomer>(LEADS_STORAGE_KEY);
+  let hotLeads = 0;
+  let confirmedLeads = 0;
+  let dueToday = 0;
+  let overdue = 0;
+  const byStaff = new Map<string, { staff_name: string; total: number; confirmed: number }>();
+
+  for (const lead of leads) {
+    if (lead.lead_status === 'Hot Lead') hotLeads += 1;
+    if (lead.lead_status === 'Confirmed' || Boolean(lead.converted_booking_id)) {
+      confirmedLeads += 1;
+    }
+    const bucket = getFollowUpBucket(lead.next_follow_up_at, lead.lead_status);
+    if (bucket === 'overdue') overdue += 1;
+    if (bucket === 'today') dueToday += 1;
+    const sName = lead.assigned_staff_name || 'Unassigned';
+    const sb = byStaff.get(sName) ?? { staff_name: sName, total: 0, confirmed: 0 };
+    sb.total += 1;
+    if (lead.lead_status === 'Confirmed' || Boolean(lead.converted_booking_id)) {
+      sb.confirmed += 1;
+    }
+    byStaff.set(sName, sb);
+  }
+
+  return {
+    total_leads: leads.length,
+    hot_leads: hotLeads,
+    confirmed_leads: confirmedLeads,
+    due_today: dueToday,
+    overdue,
+    conversion_rate: leads.length > 0 ? Math.round((confirmedLeads / leads.length) * 1000) / 10 : 0,
+    staff_stats: Array.from(byStaff.values()).sort(
+      (a, b) => b.confirmed - a.confirmed || b.total - a.total
+    ),
+  };
+}

@@ -1,7 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { KeyRound, Loader2, Mail, ShieldCheck, UserPlus } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { KeyRound, Loader2, Mail, ShieldCheck } from 'lucide-react';
 import hotelLogoUrl from '../assets/hotel-cm-park-logo.jpg';
-import { APP_CONFIG } from '../lib/config';
 import { authService, type StaffRole } from '../services/authService';
 
 interface StaffAccessGateProps {
@@ -11,7 +10,7 @@ interface StaffAccessGateProps {
   onUnlocked: () => void;
 }
 
-type AuthTab = 'login' | 'access_code' | 'bootstrap';
+type AuthTab = 'login' | 'access_code';
 
 export function StaffAccessGate({
   role,
@@ -20,15 +19,10 @@ export function StaffAccessGate({
   onUnlocked,
 }: StaffAccessGateProps) {
   const [tab, setTab] = useState<AuthTab>('login');
-  const [needsBootstrap, setNeedsBootstrap] = useState(false);
 
   // Email/password login state
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-
-  // First-time admin bootstrap state
-  const [fullName, setFullName] = useState('');
-  const [setupCode, setSetupCode] = useState('');
 
   // Legacy access code fallback state
   const [selectedRole, setSelectedRole] = useState<StaffRole>(
@@ -38,18 +32,6 @@ export function StaffAccessGate({
 
   const [isVerifying, setIsVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!APP_CONFIG.isSupabaseConfigured) return;
-    authService
-      .getBootstrapStatus()
-      .then((res) => {
-        if (res.table_ready && res.needs_bootstrap) {
-          setNeedsBootstrap(true);
-        }
-      })
-      .catch(() => {});
-  }, []);
 
   const effectiveRole: StaffRole = role === 'any' ? selectedRole : role;
 
@@ -62,25 +44,6 @@ export function StaffAccessGate({
       onUnlocked();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in.');
-    } finally {
-      setIsVerifying(false);
-    }
-  };
-
-  const handleBootstrap = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setIsVerifying(true);
-    try {
-      await authService.bootstrapFirstAdmin({
-        email,
-        password,
-        full_name: fullName,
-        setup_code: setupCode,
-      });
-      onUnlocked();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to complete Admin setup.');
     } finally {
       setIsVerifying(false);
     }
@@ -156,20 +119,6 @@ export function StaffAccessGate({
             </button>
           </div>
 
-          {needsBootstrap && tab !== 'bootstrap' && (
-            <button
-              type="button"
-              onClick={() => {
-                setTab('bootstrap');
-                setError(null);
-              }}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-champagne bg-champagne-muted px-3 py-2 text-xs font-bold text-burgundy hover:bg-champagne-light/50"
-            >
-              <UserPlus className="h-3.5 w-3.5" />
-              <span>First-Time Admin Account Setup</span>
-            </button>
-          )}
-
           {tab === 'login' && (
             <form onSubmit={handleEmailLogin} className="space-y-4">
               <div>
@@ -230,70 +179,6 @@ export function StaffAccessGate({
                   </>
                 )}
               </button>
-            </form>
-          )}
-
-          {tab === 'bootstrap' && (
-            <form onSubmit={handleBootstrap} className="space-y-3.5">
-              <p className="rounded-xl bg-champagne-muted px-3 py-2 text-xs text-charcoal-soft">
-                Create the first Admin / Owner account using your Front Office setup code.
-              </p>
-
-              <input
-                type="text"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Admin Full Name"
-                className="cmp-input"
-                required
-              />
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Admin Email"
-                className="cmp-input"
-                required
-              />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Choose Password (min 6 chars)"
-                className="cmp-input"
-                minLength={6}
-                required
-              />
-              <input
-                type="password"
-                value={setupCode}
-                onChange={(e) => setSetupCode(e.target.value)}
-                placeholder="Front Office Setup Code"
-                className="cmp-input"
-                required
-              />
-
-              {error && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800"
-                >
-                  {error}
-                </div>
-              )}
-
-              <div className="flex gap-2">
-                <button type="submit" disabled={isVerifying} className="cmp-btn-primary flex-1">
-                  {isVerifying ? 'Creating...' : 'Create Admin Account'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTab('login')}
-                  className="cmp-btn-secondary"
-                >
-                  Back
-                </button>
-              </div>
             </form>
           )}
 

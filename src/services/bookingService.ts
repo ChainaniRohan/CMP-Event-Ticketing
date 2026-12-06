@@ -46,6 +46,7 @@ export const bookingService = {
       comments: input.comments?.trim(),
       meal_preference: input.meal_preference ?? null,
       event_id: input.event_id ?? null,
+      source_lead_id: input.source_lead_id ?? null,
     };
 
     const validationErrors = validateBookingInput(normalizedInput);
@@ -90,6 +91,7 @@ export const bookingService = {
         comments: normalizedInput.comments || null,
         meal_preference: normalizedInput.meal_preference || null,
         event_id: normalizedInput.event_id || null,
+        source_lead_id: normalizedInput.source_lead_id || null,
       },
       accessCode
     );

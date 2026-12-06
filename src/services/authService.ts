@@ -35,18 +35,35 @@ export class AccessUnauthorizedError extends Error {
   }
 }
 
-function setCachedActor(actor: AuthenticatedStaffActor | null): void {
-  if (typeof window === 'undefined' || !window.sessionStorage) return;
-  if (!actor) {
-    window.sessionStorage.removeItem(ACTOR_CACHE_KEY);
-  } else {
-    window.sessionStorage.setItem(ACTOR_CACHE_KEY, JSON.stringify(actor));
+export const AUTH_STATE_CHANGED_EVENT = 'cmp:auth-changed';
+
+function emitAuthStateChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AUTH_STATE_CHANGED_EVENT));
   }
 }
 
+function getActorStorage(): Storage | null {
+  if (typeof window === 'undefined') return null;
+  return window.localStorage ?? window.sessionStorage ?? null;
+}
+
+function setCachedActor(actor: AuthenticatedStaffActor | null): void {
+  const storage = getActorStorage();
+  if (!storage) return;
+  if (!actor) {
+    storage.removeItem(ACTOR_CACHE_KEY);
+    window.sessionStorage?.removeItem(ACTOR_CACHE_KEY);
+  } else {
+    storage.setItem(ACTOR_CACHE_KEY, JSON.stringify(actor));
+  }
+  emitAuthStateChanged();
+}
+
 function getCachedActor(): AuthenticatedStaffActor | null {
-  if (typeof window === 'undefined' || !window.sessionStorage) return null;
-  const raw = window.sessionStorage.getItem(ACTOR_CACHE_KEY);
+  const storage = getActorStorage();
+  if (!storage) return null;
+  const raw = storage.getItem(ACTOR_CACHE_KEY) ?? window.sessionStorage?.getItem(ACTOR_CACHE_KEY) ?? null;
   if (!raw) return null;
   try {
     return JSON.parse(raw) as AuthenticatedStaffActor;
@@ -59,6 +76,7 @@ export const ROLE_PERMISSIONS = {
   canManageStaff: (role: AppUserRole) => role === 'admin',
   canManageEvents: (role: AppUserRole) => role === 'admin' || role === 'manager',
   canManageBookings: (role: AppUserRole) => role === 'admin' || role === 'manager',
+  canManageLeads: (role: AppUserRole) => role === 'admin' || role === 'manager',
   canViewDashboardAndReports: (role: AppUserRole) => role === 'admin' || role === 'manager',
   canUseScanner: (role: AppUserRole) =>
     role === 'admin' || role === 'manager' || role === 'gate_staff',
@@ -191,6 +209,7 @@ export const authService = {
         throw new AccessUnauthorizedError('Demo staff email not found.', 'INVALID_CREDENTIALS');
       }
       demoRepository.setActiveDemoStaff(found.user_id);
+      emitAuthStateChanged();
       return this.getCurrentActor()!;
     }
 

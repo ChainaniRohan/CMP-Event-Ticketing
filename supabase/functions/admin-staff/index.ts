@@ -57,85 +57,15 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ needs_bootstrap: (count ?? 0) === 0, table_ready: true }, 200);
     }
 
-    // 2. First-time Admin Bootstrap (only allowed when 0 active admins exist + verified by FRONT_OFFICE_ACCESS_CODE)
+    // 2. First-time Admin Bootstrap is permanently disabled after owner Admin provisioning
     if (action === 'bootstrap_admin') {
-      const setupCode = typeof body?.setup_code === 'string' ? body.setup_code : '';
-      const codeCheck = verifyRoleAccessCode('front_office', setupCode);
-      if (!codeCheck.ok) {
-        return jsonResponse({ error: codeCheck.message, code: codeCheck.code }, codeCheck.status);
-      }
-
-      const { count, error: countErr } = await supabase
-        .from('staff_profiles')
-        .select('user_id', { count: 'exact', head: true })
-        .eq('role', 'admin')
-        .eq('is_active', true);
-
-      if (countErr) {
-        return jsonResponse(
-          { error: 'Please apply the V2.1 database migration (202612060003) before creating staff accounts.' },
-          400
-        );
-      }
-
-      if ((count ?? 0) > 0) {
-        return jsonResponse(
-          { error: 'An Admin account already exists. Please sign in with your Admin credentials.' },
-          409
-        );
-      }
-
-      const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
-      const password = typeof body?.password === 'string' ? body.password : '';
-      const fullName = typeof body?.full_name === 'string' ? body.full_name.trim() : '';
-
-      if (!email || !email.includes('@')) {
-        return jsonResponse({ error: 'Valid admin email address is required.' }, 400);
-      }
-      if (password.length < 6) {
-        return jsonResponse({ error: 'Password must be at least 6 characters.' }, 400);
-      }
-      if (fullName.length < 2) {
-        return jsonResponse({ error: 'Full name is required.' }, 400);
-      }
-
-      const { data: createdAuth, error: authErr } = await supabase.auth.admin.createUser({
-        email,
-        password,
-        email_confirm: true,
-        user_metadata: { full_name: fullName, role: 'admin' },
-      });
-
-      if (authErr || !createdAuth?.user) {
-        return jsonResponse({ error: authErr?.message || 'Failed to create admin user.' }, 400);
-      }
-
-      const { data: profile, error: profErr } = await supabase
-        .from('staff_profiles')
-        .insert({
-          user_id: createdAuth.user.id,
-          email,
-          full_name: fullName,
-          role: 'admin',
-          is_active: true,
-        })
-        .select('*')
-        .single();
-
-      if (profErr) {
-        return jsonResponse({ error: profErr.message }, 400);
-      }
-
-      await supabase.from('staff_activity_logs').insert({
-        staff_user_id: createdAuth.user.id,
-        staff_name: fullName,
-        staff_role: 'admin',
-        action: 'BOOTSTRAP_ADMIN',
-        target_type: 'staff',
-        target_id: email,
-      });
-
-      return jsonResponse({ profile }, 201);
+      return jsonResponse(
+        {
+          error: 'First-time Admin setup is disabled. Admin accounts are owner-managed.',
+          code: 'ADMIN_BOOTSTRAP_DISABLED',
+        },
+        403
+      );
     }
 
     // 3. Get current authenticated staff profile
@@ -195,8 +125,17 @@ Deno.serve(async (req: Request) => {
       if (fullName.length < 2) {
         return jsonResponse({ error: 'Full name is required.' }, 400);
       }
+      if (role === ('admin' as AppUserRole)) {
+        return jsonResponse(
+          {
+            error: 'Creating additional Admin accounts is disabled. Only Manager and Gate Staff roles are permitted.',
+            code: 'ADMIN_CREATION_DISABLED',
+          },
+          403
+        );
+      }
       if (!VALID_ROLES.has(role)) {
-        return jsonResponse({ error: 'Role must be admin, manager, or gate_staff.' }, 400);
+        return jsonResponse({ error: 'Role must be manager or gate_staff.' }, 400);
       }
 
       const { data: createdAuth, error: authErr } = await supabase.auth.admin.createUser({
@@ -247,6 +186,22 @@ Deno.serve(async (req: Request) => {
 
       if (userId === adminAuth.actor.userId && body?.is_active === false) {
         return jsonResponse({ error: 'You cannot deactivate your own active Admin account.' }, 400);
+      }
+
+      const { data: existingTarget } = await supabase
+        .from('staff_profiles')
+        .select('role')
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (existingTarget?.role === 'admin' || body?.role === 'admin') {
+        return jsonResponse(
+          {
+            error: 'Admin accounts are owner-managed and cannot be created or role-modified from Staff Management.',
+            code: 'ADMIN_ROLE_LOCKED',
+          },
+          403
+        );
       }
 
       const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   CalendarDays,
   CheckCircle2,
@@ -5,6 +6,7 @@ import {
   FlaskConical,
   LayoutDashboard,
   LogOut,
+  PhoneCall,
   QrCode,
   Shield,
   Ticket,
@@ -12,7 +14,12 @@ import {
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import hotelLogoUrl from '../assets/hotel-cm-park-logo.jpg';
 import { APP_CONFIG, EVENT_CONFIG } from '../lib/config';
-import { authService, ROLE_PERMISSIONS } from '../services/authService';
+import {
+  AUTH_STATE_CHANGED_EVENT,
+  authService,
+  ROLE_PERMISSIONS,
+  type AuthenticatedStaffActor,
+} from '../services/authService';
 import { demoRepository } from '../services/demoRepository';
 import type { AppUserRole } from '../types/booking';
 
@@ -25,7 +32,23 @@ const ROLE_LABELS: Record<AppUserRole, string> = {
 export function Header() {
   const location = useLocation();
   const navigate = useNavigate();
-  const actor = authService.getCurrentActor();
+  const [actor, setActor] = useState<AuthenticatedStaffActor | null>(() =>
+    authService.getCurrentActor()
+  );
+
+  useEffect(() => {
+    const syncActor = () => {
+      setActor(authService.getCurrentActor());
+    };
+    syncActor();
+    window.addEventListener(AUTH_STATE_CHANGED_EVENT, syncActor);
+    window.addEventListener('storage', syncActor);
+    return () => {
+      window.removeEventListener(AUTH_STATE_CHANGED_EVENT, syncActor);
+      window.removeEventListener('storage', syncActor);
+    };
+  }, [location.pathname]);
+
   const role: AppUserRole = actor?.role ?? 'admin';
 
   const navItems = [
@@ -52,6 +75,16 @@ export function Header() {
             label: 'Bookings',
             icon: Ticket,
             match: (p: string) => p.startsWith('/booking'),
+          },
+        ]
+      : []),
+    ...(ROLE_PERMISSIONS.canManageLeads(role)
+      ? [
+          {
+            to: '/leads',
+            label: 'Potential Customers',
+            icon: PhoneCall,
+            match: (p: string) => p.startsWith('/leads'),
           },
         ]
       : []),

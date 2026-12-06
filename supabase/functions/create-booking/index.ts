@@ -41,6 +41,10 @@ Deno.serve(async (req: Request) => {
     const rawMeal = typeof body?.meal_preference === 'string' ? body.meal_preference.trim() : '';
     const mealPreference = rawMeal && VALID_MEAL_PREFERENCES.has(rawMeal) ? rawMeal : null;
     const eventId = typeof body?.event_id === 'string' && body.event_id.trim() ? body.event_id.trim() : null;
+    const sourceLeadId =
+      typeof body?.source_lead_id === 'string' && body.source_lead_id.trim()
+        ? body.source_lead_id.trim()
+        : null;
 
     if (!customerName || customerName.length < 2) {
       return jsonResponse({ error: 'Customer name is required (at least 2 characters).' }, 400);
@@ -83,6 +87,31 @@ Deno.serve(async (req: Request) => {
     }
 
     const supabase = getSupabaseAdmin();
+
+    if (sourceLeadId) {
+      const { data: existingLead, error: leadFetchErr } = await supabase
+        .from('potential_customers')
+        .select('id, converted_booking_id')
+        .eq('id', sourceLeadId)
+        .maybeSingle();
+
+      if (leadFetchErr) {
+        return jsonResponse({ error: leadFetchErr.message || 'Unable to verify source lead.' }, 400);
+      }
+      if (!existingLead) {
+        return jsonResponse({ error: 'Source lead not found.' }, 404);
+      }
+      if (existingLead.converted_booking_id) {
+        return jsonResponse(
+          {
+            error: `Lead is already converted to booking ${existingLead.converted_booking_id}.`,
+            code: 'LEAD_ALREADY_CONVERTED',
+          },
+          409
+        );
+      }
+    }
+
     const { data, error } = await supabase.rpc('create_cmp_booking', {
       p_customer_name: customerName,
       p_mobile: mobile,
@@ -106,6 +135,40 @@ Deno.serve(async (req: Request) => {
     if (error) {
       console.error('create_cmp_booking RPC error:', error);
       return jsonResponse({ error: error.message || 'Failed to create booking.' }, 400);
+    }
+
+    if (sourceLeadId && data?.booking_id) {
+      const nowIso = new Date().toISOString();
+      await supabase
+        .from('potential_customers')
+        .update({
+          lead_status: 'Confirmed',
+          converted_booking_id: data.booking_id,
+          converted_at: nowIso,
+          last_contacted_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq('id', sourceLeadId)
+        .is('converted_booking_id', null);
+
+      await supabase.from('lead_call_history').insert({
+        lead_id: sourceLeadId,
+        call_type: 'Follow-up Note',
+        call_outcome: 'Confirmed Booking',
+        discussion_notes: `Converted lead to booking ${data.booking_id}.`,
+        staff_user_id: auth.actor.userId,
+        staff_name: auth.actor.fullName,
+      });
+
+      await supabase.from('staff_activity_logs').insert({
+        staff_user_id: auth.actor.userId,
+        staff_name: auth.actor.fullName,
+        staff_role: auth.actor.role,
+        action: 'CONVERT_LEAD_TO_BOOKING',
+        target_type: 'lead',
+        target_id: sourceLeadId,
+        details: { booking_id: data.booking_id },
+      });
     }
 
     return jsonResponse({ booking: data }, 201);

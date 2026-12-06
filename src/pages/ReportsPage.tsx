@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Download, FileSpreadsheet, Loader2, ShieldAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { StaffAccessGate } from '../components/StaffAccessGate';
 import { useDashboardData } from '../hooks/useDashboardData';
 import { APP_CONFIG } from '../lib/config';
 import { authService, ROLE_PERMISSIONS } from '../services/authService';
+import { leadService } from '../services/leadService';
+import type { PotentialCustomer } from '../types/leads';
 import {
   formatDateTime,
   formatINR,
@@ -19,10 +21,14 @@ type ReportTab =
   | 'pending_guests'
   | 'partial_checkins'
   | 'veg_nonveg'
-  | 'payments';
+  | 'payments'
+  | 'leads';
 
 function escapeCsvCell(value: unknown): string {
-  const str = String(value ?? '');
+  let str = String(value ?? '');
+  if (/^[=@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -63,6 +69,24 @@ export function ReportsPage() {
     dateFrom: dateFromIso,
     dateTo: dateToIso,
   });
+
+  const [leads, setLeads] = useState<PotentialCustomer[]>([]);
+  useEffect(() => {
+    if (!canView || (APP_CONFIG.isSupabaseConfigured && needsUnlock)) return;
+    leadService
+      .listLeads()
+      .then((res) => setLeads(res.leads))
+      .catch(() => {});
+  }, [canView, needsUnlock]);
+
+  const filteredLeads = useMemo(() => {
+    return leads.filter((l) => {
+      if (selectedEventId && l.event_id !== selectedEventId) return false;
+      if (dateFromIso && new Date(l.created_at) < new Date(dateFromIso)) return false;
+      if (dateToIso && new Date(l.created_at) > new Date(dateToIso)) return false;
+      return true;
+    });
+  }, [dateFromIso, dateToIso, leads, selectedEventId]);
 
   const events = data?.events ?? [];
   const bookings = data?.bookings ?? [];
@@ -139,6 +163,49 @@ export function ReportsPage() {
           formatDateTime(l.entry_time),
           l.staff_name ?? 'Staff',
           l.staff_role ?? '',
+        ])
+      );
+      return;
+    }
+
+    if (activeTab === 'leads') {
+      downloadCsvFile(
+        `hotel-cm-park-leads-report-${dateStamp}.csv`,
+        [
+          'Lead ID',
+          'Customer Name',
+          'Mobile Number',
+          'Alternate Phone',
+          'Email',
+          'Source',
+          'Event Interested In',
+          'Expected Guests',
+          'Quoted Budget (INR)',
+          'Lead Status',
+          'Assigned Staff',
+          'Next Follow-up',
+          'Last Contacted',
+          'Converted Booking ID',
+          'Notes',
+          'Created At',
+        ],
+        filteredLeads.map((l) => [
+          l.id,
+          l.customer_name,
+          l.mobile_number,
+          l.alternate_mobile ?? '',
+          l.email ?? '',
+          l.source,
+          (l.event_id ? eventNameMap.get(l.event_id) : '') ?? 'Any Event',
+          l.interested_guests,
+          l.budget_quoted ?? '',
+          l.lead_status,
+          l.assigned_staff_name ?? 'Unassigned',
+          formatDateTime(l.next_follow_up_at),
+          formatDateTime(l.last_contacted_at),
+          l.converted_booking_id ?? '',
+          l.notes ?? '',
+          formatDateTime(l.created_at),
         ])
       );
       return;
@@ -297,6 +364,7 @@ export function ReportsPage() {
             ['partial_checkins', 'Partial Check-ins'],
             ['veg_nonveg', 'Veg / Non-Veg Report'],
             ['payments', 'Payment Report'],
+            ['leads', 'Potential Customers / Leads'],
           ] as Array<[ReportTab, string]>
         ).map(([id, label]) => (
           <button
@@ -392,7 +460,50 @@ export function ReportsPage() {
             </table>
           )}
 
-          {activeTab !== 'event_wise' && activeTab !== 'check_in' && (
+          {activeTab === 'leads' && (
+            <table className="w-full min-w-[780px] text-left text-sm">
+              <thead className="border-b border-stone-200 bg-warmwhite text-xs font-bold uppercase text-charcoal-muted">
+                <tr>
+                  <th className="px-4 py-3">Lead Name</th>
+                  <th className="px-4 py-3">Mobile</th>
+                  <th className="px-4 py-3">Source</th>
+                  <th className="px-4 py-3">Event</th>
+                  <th className="px-4 py-3">Guests</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Assigned</th>
+                  <th className="px-4 py-3">Converted Booking</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {filteredLeads.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-8 text-center text-charcoal-muted">
+                      No potential customer leads matching current filters.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredLeads.map((l) => (
+                    <tr key={l.id}>
+                      <td className="px-4 py-3 font-bold text-charcoal">{l.customer_name}</td>
+                      <td className="px-4 py-3 font-mono text-xs">{l.mobile_number}</td>
+                      <td className="px-4 py-3 text-xs">{l.source}</td>
+                      <td className="px-4 py-3 text-xs">
+                        {(l.event_id ? eventNameMap.get(l.event_id) : '') ?? 'Any Event'}
+                      </td>
+                      <td className="px-4 py-3">{l.interested_guests}</td>
+                      <td className="px-4 py-3 text-xs font-semibold">{l.lead_status}</td>
+                      <td className="px-4 py-3 text-xs">{l.assigned_staff_name || 'Unassigned'}</td>
+                      <td className="px-4 py-3 font-mono text-xs font-bold text-emerald-700">
+                        {l.converted_booking_id ?? '—'}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          )}
+
+          {activeTab !== 'event_wise' && activeTab !== 'check_in' && activeTab !== 'leads' && (
             <table className="w-full min-w-[780px] text-left text-sm">
               <thead className="border-b border-stone-200 bg-warmwhite text-xs font-bold uppercase text-charcoal-muted">
                 <tr>

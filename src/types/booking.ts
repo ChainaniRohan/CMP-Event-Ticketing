@@ -104,6 +104,7 @@ export interface CreateBookingInput {
   comments?: string;
   meal_preference?: MealPreference | null;
   event_id?: string | null;
+  source_lead_id?: string | null;
 }
 
 export interface UpdateBookingInput {

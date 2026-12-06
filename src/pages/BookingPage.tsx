@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Ban,
   Edit3,
@@ -11,7 +11,7 @@ import {
   Ticket,
   Trash2,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { BookingForm } from '../components/BookingForm';
 import { CheckInStatusBadge } from '../components/CheckInStatusBadge';
 import { PaymentStatusBadge } from '../components/PaymentStatusBadge';
@@ -22,6 +22,7 @@ import { useDashboardData } from '../hooks/useDashboardData';
 import { APP_CONFIG } from '../lib/config';
 import { AccessUnauthorizedError, authService, ROLE_PERMISSIONS } from '../services/authService';
 import { bookingService } from '../services/bookingService';
+import { leadService } from '../services/leadService';
 import type {
   Booking,
   BookingStatus,
@@ -31,6 +32,7 @@ import type {
   PaymentMethod,
   PaymentTransactionType,
 } from '../types/booking';
+import type { PotentialCustomer } from '../types/leads';
 import {
   formatDateTime,
   formatINR,
@@ -41,6 +43,11 @@ import {
 } from '../utils/formatters';
 
 export function BookingPage() {
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [convertingLead, setConvertingLead] = useState<PotentialCustomer | null>(
+    () => ((location.state as { convertLead?: PotentialCustomer } | null)?.convertLead ?? null)
+  );
   const [isUnlocked, setIsUnlocked] = useState(() => authService.isRoleUnlocked('front_office'));
   const [searchQuery, setSearchQuery] = useState('');
   const [eventFilter, setEventFilter] = useState<string>('');
@@ -70,6 +77,19 @@ export function BookingPage() {
 
   const actor = authService.getCurrentActor();
   const canManageBookings = !actor || ROLE_PERMISSIONS.canManageBookings(actor.role);
+
+  useEffect(() => {
+    const leadId = searchParams.get('leadId');
+    if (!leadId || convertingLead?.id === leadId || !canManageBookings || !isUnlocked) return;
+    leadService
+      .getLeadDetails(leadId)
+      .then((res) => {
+        if (!res.lead.converted_booking_id) {
+          setConvertingLead(res.lead);
+        }
+      })
+      .catch(() => {});
+  }, [canManageBookings, convertingLead?.id, isUnlocked, searchParams]);
 
   const {
     createdBooking,
@@ -125,6 +145,13 @@ export function BookingPage() {
   const handleSubmit = async (input: CreateBookingInput) => {
     try {
       await submitBooking(input);
+      if (convertingLead) {
+        setConvertingLead(null);
+        if (searchParams.has('leadId')) {
+          searchParams.delete('leadId');
+          setSearchParams(searchParams, { replace: true });
+        }
+      }
       void refreshDashboard();
     } catch (err) {
       if (err instanceof AccessUnauthorizedError) {
@@ -232,19 +259,6 @@ export function BookingPage() {
     }
   };
 
-  if (APP_CONFIG.isSupabaseConfigured && !isUnlocked) {
-    return (
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        <StaffAccessGate
-          role="front_office"
-          title="Bookings & Front Office Sign In"
-          description="Sign in with an Admin or Manager account to create, edit, and manage event bookings."
-          onUnlocked={() => setIsUnlocked(true)}
-        />
-      </main>
-    );
-  }
-
   if (!canManageBookings) {
     return (
       <main className="mx-auto max-w-xl px-4 py-12 text-center">
@@ -260,6 +274,19 @@ export function BookingPage() {
             Go to Gate Scanner
           </Link>
         </div>
+      </main>
+    );
+  }
+
+  if (APP_CONFIG.isSupabaseConfigured && !isUnlocked) {
+    return (
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        <StaffAccessGate
+          role="front_office"
+          title="Bookings & Front Office Sign In"
+          description="Sign in with an Admin or Manager account to create, edit, and manage event bookings."
+          onUnlocked={() => setIsUnlocked(true)}
+        />
       </main>
     );
   }
@@ -311,6 +338,14 @@ export function BookingPage() {
         <div className="mx-auto max-w-2xl">
           <BookingForm
             events={events}
+            initialLead={convertingLead}
+            onClearInitialLead={() => {
+              setConvertingLead(null);
+              if (searchParams.has('leadId')) {
+                searchParams.delete('leadId');
+                setSearchParams(searchParams, { replace: true });
+              }
+            }}
             isSubmitting={isSubmitting}
             serverError={error}
             onSubmit={handleSubmit}

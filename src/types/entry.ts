@@ -1,4 +1,5 @@
 import type { Booking, HotelEvent, PaymentTransaction } from './booking';
+import type { LeadMetricsSummary } from './leads';
 
 export interface EntryLog {
   id: string;
@@ -70,6 +71,7 @@ export interface DashboardOverview {
   recent_logs: DashboardEntryLog[];
   payment_transactions?: PaymentTransaction[];
   events: HotelEvent[];
+  lead_metrics?: LeadMetricsSummary | null;
   fetched_at: string;
 }
 

@@ -1,63 +1,33 @@
-# Supabase Setup Guide – Hotel CM Park New Year Bash 2027
+# Supabase Setup & Production Upgrade Guide – Hotel CM Park
 
-This guide explains how to connect the application to your Supabase project without recreating your existing `bookings` and `entry_logs` tables.
+This guide covers upgrading your existing Supabase project safely without losing any existing `bookings`, `entry_logs`, or `events` records.
 
-## 1. Existing Tables Expected
+## 1. Exact Migration Execution Order
 
-The migration assumes these two tables already exist in `public`:
+Apply migrations in numerical order via `supabase db push` or the **Supabase SQL Editor**:
 
-- `public.bookings`: `id`, `booking_id` (unique), `customer_name`, `mobile`, `total_tickets`, `admitted_tickets`, `amount_received`, `payment_status`, `qr_token` (unique UUID), `comments`, `created_at`
-- `public.entry_logs`: `id`, `booking_id` (FK -> `bookings.booking_id`), `admitted_now`, `entry_time`
+1. [`202612060001_cmp_ticketing_constraints_and_rpc.sql`](./supabase/migrations/202612060001_cmp_ticketing_constraints_and_rpc.sql) — Base constraints, indexes, sequence, and V1 atomic RPCs *(if V1 was applied manually via SQL Editor, mark it applied with `supabase migration repair --status applied 202612060001 --linked` before `db push`)*.
+2. [`202612060002_v2_events_meal_and_dashboard.sql`](./supabase/migrations/202612060002_v2_events_meal_and_dashboard.sql) — `events` table, `meal_preference`, and dashboard overview RPC.
+3. [`202612060003_v21_platform_upgrade.sql`](./supabase/migrations/202612060003_v21_platform_upgrade.sql) — Multi-event attributes, booking editing/cancellation, `staff_profiles`, `staff_activity_logs`, and staff-attributed RPCs.
+   - Rollback: [`202612060003_v21_platform_upgrade.rollback.sql`](./supabase/rollbacks/202612060003_v21_platform_upgrade.rollback.sql)
+4. [`202612060004_v22_production_readiness.sql`](./supabase/migrations/202612060004_v22_production_readiness.sql) — Cryptographically random Booking IDs (`CMP-XXXX-YYYY`, preserving V1 sequential IDs), `payment_transactions` ledger, discount/waiver/refund settlement, hardened `update_cmp_booking`, `entry_reversals`, `guest_checkouts`, configurable `allow_unpaid_entry` policy, and full financial dashboard metrics.
+   - Rollback: [`202612060004_v22_production_readiness.rollback.sql`](./supabase/rollbacks/202612060004_v22_production_readiness.rollback.sql) *(run `0004.rollback` before `0003.rollback` if reverting both)*.
 
-## 2. Apply the Incremental Migration
+## 2. Enable Supabase Realtime
 
-The migration file [`supabase/migrations/202612060001_cmp_ticketing_constraints_and_rpc.sql`](./supabase/migrations/202612060001_cmp_ticketing_constraints_and_rpc.sql) safely adds:
-- Column defaults and `NOT NULL` constraints
-- `CHECK` constraints (`total_tickets >= 1`, `0 <= admitted_tickets <= total_tickets`, valid `payment_status`, `CMP-2027-XXXX` format)
-- Performance indexes
-- Atomic sequence `public.cmp_booking_seq`
-- Atomic `SECURITY DEFINER` RPCs restricted to `service_role`:
-  - `create_cmp_booking`
-  - `verify_cmp_ticket`
-  - `redeem_cmp_ticket` (uses `FOR UPDATE` row-level locking so booking counter updates and `entry_logs` inserts succeed or fail atomically)
+In Supabase Dashboard → **Database → Replication** (`supabase_realtime` publication), enable:
+- `public.bookings`
+- `public.entry_logs`
+- `public.events`
+- `public.payment_transactions`
 
-Run via Supabase CLI:
-```bash
-supabase link --project-ref YOUR_PROJECT_REF
-supabase db push
-```
-Or paste the contents of `supabase/migrations/202612060001_cmp_ticketing_constraints_and_rpc.sql` into the **Supabase SQL Editor** and execute it once.
-
-## 3. Configure Server-Side Staff Access Codes
-
-Never put staff access codes in `VITE_*` frontend variables. Set them as Supabase Edge Function secrets:
+## 3. Deploy Edge Functions
 
 ```bash
-supabase secrets set \
-  FRONT_OFFICE_ACCESS_CODE="your-strong-front-office-code" \
-  GATE_SCANNER_ACCESS_CODE="your-strong-gate-scanner-code"
+supabase functions deploy verify-access create-booking update-booking verify-ticket redeem-ticket get-dashboard manage-events admin-staff settle-payment reverse-checkin guest-checkout --no-verify-jwt
 ```
 
-(`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are injected automatically into Supabase Edge Functions.)
+## 4. Security & Authentication Transition
 
-## 4. Deploy Edge Functions
-
-```bash
-supabase functions deploy verify-access --no-verify-jwt
-supabase functions deploy create-booking --no-verify-jwt
-supabase functions deploy verify-ticket --no-verify-jwt
-supabase functions deploy redeem-ticket --no-verify-jwt
-```
-
-> Note: `--no-verify-jwt` allows the frontend to invoke the functions using the publishable key while custom role authorization is enforced server-side via the `x-access-code` header against `FRONT_OFFICE_ACCESS_CODE` and `GATE_SCANNER_ACCESS_CODE`.
-
-## 5. Connect Frontend Environment Variables
-
-Copy `.env.example` to `.env.local` and fill in your Supabase project values:
-
-```env
-VITE_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
-VITE_SUPABASE_PUBLISHABLE_KEY=YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY
-```
-
-Restart `npm run dev` (or redeploy on Vercel). The header status pill will automatically change from `DEMO MODE` to `LIVE SUPABASE`.
+- Once at least one active account exists in `public.staff_profiles`, shared `x-access-code` fallback is automatically disabled unless `ALLOW_LEGACY_ACCESS_CODES=true` is explicitly set during migration transition.
+- Use **First-Time Admin Account Setup** (verified by `FRONT_OFFICE_ACCESS_CODE`) to create the initial Admin Supabase Auth user, then add Manager and Gate Staff accounts from `/staff`.

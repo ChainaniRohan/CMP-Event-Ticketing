@@ -1,65 +1,130 @@
-import { useCallback, useState } from 'react';
-import { AlertCircle, FlaskConical, Lock, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  Ban,
+  CalendarDays,
+  FlaskConical,
+  RefreshCw,
+} from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { BookingDetails } from '../components/BookingDetails';
 import { EntryConfirmation } from '../components/EntryConfirmation';
 import { QRScanner } from '../components/QRScanner';
 import { StaffAccessGate } from '../components/StaffAccessGate';
-import { APP_CONFIG } from '../lib/config';
-import { AccessUnauthorizedError, authService } from '../services/authService';
+import { APP_CONFIG, EVENT_CONFIG } from '../lib/config';
+import { AccessUnauthorizedError, authService, ROLE_PERMISSIONS } from '../services/authService';
+import { bookingService } from '../services/bookingService';
+import { dashboardService } from '../services/dashboardService';
 import { entryService } from '../services/entryService';
+import type { HotelEvent, SettlePaymentInput } from '../types/booking';
 import type { RedeemTicketResult, VerifyTicketResult } from '../types/entry';
 
 type ScannerViewState =
   | { kind: 'ready' }
-  | { kind: 'invalid'; message: string }
+  | { kind: 'invalid'; title: string; message: string; isCancelled?: boolean }
   | { kind: 'verified'; verification: VerifyTicketResult; lookup: string }
   | { kind: 'confirmed'; redemption: RedeemTicketResult };
 
 export function ScannerPage() {
   const [isUnlocked, setIsUnlocked] = useState(() => authService.isRoleUnlocked('gate_scanner'));
+  const [events, setEvents] = useState<HotelEvent[]>([]);
+  const [selectedEventId, setSelectedEventId] = useState<string>('');
   const [viewState, setViewState] = useState<ScannerViewState>({ kind: 'ready' });
   const [isVerifying, setIsVerifying] = useState(false);
   const [isRedeeming, setIsRedeeming] = useState(false);
   const [systemError, setSystemError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const handleTokenCaptured = useCallback(async (rawValue: string) => {
-    setIsVerifying(true);
-    setSystemError(null);
-    setActionError(null);
+  const actor = authService.getCurrentActor();
+  const canViewDashboard = !actor || ROLE_PERMISSIONS.canViewDashboardAndReports(actor.role);
 
-    try {
-      const result = await entryService.verifyTicket(rawValue);
-      if (!result.found || !result.booking) {
+  useEffect(() => {
+    if (APP_CONFIG.isSupabaseConfigured && !isUnlocked) return;
+    dashboardService
+      .listEvents()
+      .then((list) => setEvents(list))
+      .catch(() => {});
+  }, [isUnlocked]);
+
+  const handleTokenCaptured = useCallback(
+    async (rawValue: string) => {
+      setIsVerifying(true);
+      setSystemError(null);
+      setActionError(null);
+
+      try {
+        const result = await entryService.verifyTicket(rawValue, selectedEventId || null);
+        if (!result.found || !result.booking) {
+          setViewState({
+            kind: 'invalid',
+            title: 'INVALID OR UNKNOWN TICKET',
+            message: result.message || 'No matching booking found for this QR code.',
+          });
+          return;
+        }
+
+        if (result.code === 'BOOKING_CANCELLED') {
+          setViewState({
+            kind: 'invalid',
+            isCancelled: true,
+            title: 'CANCELLED BOOKING',
+            message:
+              result.message ||
+              `Booking ${result.booking.booking_id} (${result.booking.customer_name}) has been cancelled.`,
+          });
+          return;
+        }
+
+        if (result.code === 'WRONG_EVENT') {
+          setViewState({
+            kind: 'invalid',
+            title: 'INCORRECT EVENT PASS',
+            message:
+              result.message ||
+              `Booking ${result.booking.booking_id} belongs to a different event.`,
+          });
+          return;
+        }
+
         setViewState({
-          kind: 'invalid',
-          message: result.message || 'Invalid or unknown QR ticket.',
+          kind: 'verified',
+          verification: result,
+          lookup: result.booking.qr_token,
         });
-        return;
+      } catch (err) {
+        if (err instanceof AccessUnauthorizedError) {
+          setIsUnlocked(false);
+          return;
+        }
+        setSystemError(
+          err instanceof Error
+            ? err.message
+            : 'Network error while verifying ticket. Please check connection and retry.'
+        );
+      } finally {
+        setIsVerifying(false);
       }
+    },
+    [selectedEventId]
+  );
 
-      setViewState({
-        kind: 'verified',
-        verification: result,
-        lookup: result.booking.qr_token,
-      });
-    } catch (err) {
-      if (err instanceof AccessUnauthorizedError) {
-        setIsUnlocked(false);
-        return;
+  const refreshVerifiedBooking = useCallback(
+    async (lookup: string) => {
+      const updated = await entryService.verifyTicket(lookup, selectedEventId || null);
+      if (updated.found && updated.booking) {
+        setViewState({
+          kind: 'verified',
+          verification: updated,
+          lookup: updated.booking.qr_token,
+        });
       }
-      setSystemError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to verify ticket with server. Please check connection and retry.'
-      );
-    } finally {
-      setIsVerifying(false);
-    }
-  }, []);
+    },
+    [selectedEventId]
+  );
 
   const handleConfirmEntry = useCallback(
-    async (admitCount: number) => {
+    async (admitCount: number, allowBalanceOverride = false) => {
       if (viewState.kind !== 'verified' || !viewState.verification.booking) return;
 
       setIsRedeeming(true);
@@ -67,7 +132,12 @@ export function ScannerPage() {
       setSystemError(null);
 
       try {
-        const result = await entryService.redeemTicket(viewState.lookup, admitCount);
+        const result = await entryService.redeemTicket(
+          viewState.lookup,
+          admitCount,
+          selectedEventId || null,
+          allowBalanceOverride
+        );
         if (result.success) {
           setViewState({
             kind: 'confirmed',
@@ -76,20 +146,17 @@ export function ScannerPage() {
           return;
         }
 
-        // Update view with latest authoritative counts on conflict (e.g. concurrent scan)
-        if (result.booking) {
+        if (result.code === 'BOOKING_CANCELLED') {
           setViewState({
-            kind: 'verified',
-            lookup: result.booking.qr_token,
-            verification: {
-              found: true,
-              booking: result.booking,
-              remaining_tickets: result.remaining_tickets ?? 0,
-              last_entry_time: result.last_entry_time ?? null,
-              entry_logs: result.entry_logs ?? [],
-            },
+            kind: 'invalid',
+            isCancelled: true,
+            title: 'CANCELLED BOOKING',
+            message: result.message,
           });
+          return;
         }
+
+        await refreshVerifiedBooking(viewState.lookup);
         setActionError(result.message || 'Unable to admit guests.');
       } catch (err) {
         if (err instanceof AccessUnauthorizedError) {
@@ -105,7 +172,43 @@ export function ScannerPage() {
         setIsRedeeming(false);
       }
     },
-    [viewState]
+    [refreshVerifiedBooking, selectedEventId, viewState]
+  );
+
+  const handleSettlePayment = useCallback(
+    async (input: SettlePaymentInput) => {
+      if (viewState.kind !== 'verified') return;
+      await bookingService.settlePayment(input);
+      setActionError(null);
+      await refreshVerifiedBooking(viewState.lookup);
+    },
+    [refreshVerifiedBooking, viewState]
+  );
+
+  const handleReverseCheckin = useCallback(
+    async (reverseCount: number, reason: string) => {
+      if (viewState.kind !== 'verified' || !viewState.verification.booking) return;
+      await entryService.reverseCheckin({
+        booking_id: viewState.verification.booking.booking_id,
+        reverse_count: reverseCount,
+        reason,
+      });
+      await refreshVerifiedBooking(viewState.lookup);
+    },
+    [refreshVerifiedBooking, viewState]
+  );
+
+  const handleCheckoutGuests = useCallback(
+    async (checkoutCount: number, notes?: string) => {
+      if (viewState.kind !== 'verified' || !viewState.verification.booking) return;
+      await entryService.checkoutGuests({
+        booking_id: viewState.verification.booking.booking_id,
+        checkout_count: checkoutCount,
+        notes,
+      });
+      await refreshVerifiedBooking(viewState.lookup);
+    },
+    [refreshVerifiedBooking, viewState]
   );
 
   const handleResetToScanner = useCallback(() => {
@@ -114,19 +217,13 @@ export function ScannerPage() {
     setSystemError(null);
   }, []);
 
-  const handleLock = () => {
-    authService.clearAccessCode('gate_scanner');
-    setIsUnlocked(false);
-    handleResetToScanner();
-  };
-
   if (APP_CONFIG.isSupabaseConfigured && !isUnlocked) {
     return (
       <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
         <StaffAccessGate
           role="gate_scanner"
-          title="Gate Scanner Access"
-          description="Enter the Gate Scanner access code to verify guest QR passes and record Terrace Cafe admissions."
+          title="Gate Scanner Sign In"
+          description="Sign in with a Gate Staff, Manager, or Admin account to verify passes, settle balances, and record entries."
           onUnlocked={() => setIsUnlocked(true)}
         />
       </main>
@@ -140,22 +237,44 @@ export function ScannerPage() {
           <h2 className="font-display text-2xl font-bold text-charcoal sm:text-3xl">
             Gate Entry Scanner
           </h2>
-          <p className="text-sm text-charcoal-muted">
-            Scan guest QR tickets to verify booking balance and admit arriving guests.
-          </p>
+          <p className="text-sm text-charcoal-muted">{EVENT_CONFIG.gateInstruction}</p>
         </div>
 
-        {APP_CONFIG.isSupabaseConfigured && (
-          <button
-            type="button"
-            onClick={handleLock}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-charcoal-soft hover:bg-lightgrey"
+        {canViewDashboard && (
+          <Link
+            to="/check-in"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-champagne bg-champagne-muted px-3.5 py-2 text-xs font-bold text-burgundy-dark hover:bg-champagne-light"
           >
-            <Lock className="h-3.5 w-3.5" />
-            <span>Lock Session</span>
-          </button>
+            <Activity className="h-3.5 w-3.5" />
+            <span>Live Overview</span>
+          </Link>
         )}
       </div>
+
+      {events.length > 0 && (
+        <div className="cmp-card flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <label
+            htmlFor="scanner-event-select"
+            className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-charcoal-muted"
+          >
+            <CalendarDays className="h-4 w-4 text-burgundy" />
+            <span>Scanning Gate Event:</span>
+          </label>
+          <select
+            id="scanner-event-select"
+            value={selectedEventId}
+            onChange={(e) => setSelectedEventId(e.target.value)}
+            className="cmp-input py-2 text-sm sm:w-72"
+          >
+            <option value="">All Active Events</option>
+            {events.map((ev) => (
+              <option key={ev.id} value={ev.id}>
+                {ev.name} ({ev.event_date})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {!APP_CONFIG.isSupabaseConfigured && (
         <div
@@ -164,7 +283,7 @@ export function ScannerPage() {
         >
           <FlaskConical className="h-5 w-5 shrink-0 text-burgundy" />
           <span>
-            <strong>Demo Mode Active:</strong> Verifying against local browser bookings. Create a booking in Front Office first or paste its Booking ID / QR token below.
+            <strong>Demo Mode Active:</strong> Verifying against local browser bookings.
           </span>
         </div>
       )}
@@ -176,18 +295,18 @@ export function ScannerPage() {
         >
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
           <div>
-            <p className="font-bold">Verification Error</p>
+            <p className="font-bold">Network / Verification Error</p>
             <p className="mt-0.5">{systemError}</p>
           </div>
         </div>
       )}
 
-      {/* Scanner / Result Views */}
       {viewState.kind === 'confirmed' ? (
         <EntryConfirmation result={viewState.redemption} onScanNext={handleResetToScanner} />
       ) : viewState.kind === 'verified' && viewState.verification.booking ? (
         <BookingDetails
           booking={viewState.verification.booking}
+          eventInfo={viewState.verification.event}
           remainingTickets={
             viewState.verification.remaining_tickets ??
             Math.max(
@@ -198,9 +317,15 @@ export function ScannerPage() {
           }
           lastEntryTime={viewState.verification.last_entry_time ?? null}
           entryLogs={viewState.verification.entry_logs ?? []}
+          paymentTransactions={viewState.verification.payment_transactions ?? []}
+          entryReversals={viewState.verification.entry_reversals ?? []}
+          guestCheckouts={viewState.verification.guest_checkouts ?? []}
           isRedeeming={isRedeeming}
           actionError={actionError}
           onConfirmEntry={handleConfirmEntry}
+          onSettlePayment={handleSettlePayment}
+          onReverseCheckin={handleReverseCheckin}
+          onCheckoutGuests={handleCheckoutGuests}
           onScanNext={handleResetToScanner}
         />
       ) : (
@@ -211,10 +336,12 @@ export function ScannerPage() {
               data-testid="invalid-ticket-alert"
               className="cmp-card border-2 border-rose-300 bg-rose-50 p-5 text-center"
             >
-              <AlertCircle className="mx-auto h-9 w-9 text-rose-600" />
-              <h3 className="mt-2 text-lg font-extrabold text-rose-900">
-                INVALID OR UNKNOWN TICKET
-              </h3>
+              {viewState.isCancelled ? (
+                <Ban className="mx-auto h-9 w-9 text-rose-600" />
+              ) : (
+                <AlertCircle className="mx-auto h-9 w-9 text-rose-600" />
+              )}
+              <h3 className="mt-2 text-lg font-extrabold text-rose-900">{viewState.title}</h3>
               <p className="mt-1 text-sm text-rose-800">{viewState.message}</p>
               <button
                 type="button"

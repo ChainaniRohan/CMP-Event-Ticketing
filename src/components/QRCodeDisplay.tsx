@@ -46,7 +46,7 @@ export function QRCodeDisplay({
     return (
       <div
         style={{ width: size, height: size }}
-        className="flex items-center justify-center rounded-xl border border-stone-200 bg-white"
+        className="flex items-center justify-center rounded-xl bg-white"
       >
         <Loader2 className="h-6 w-6 animate-spin text-burgundy" />
       </div>
@@ -54,14 +54,12 @@ export function QRCodeDisplay({
   }
 
   return (
-    <div className="inline-block rounded-2xl border border-stone-200 bg-white p-3 shadow-sm">
-      <img
-        src={dataUrl}
-        alt={alt}
-        width={size}
-        height={size}
-        className="block h-auto w-full max-w-[220px] rounded-lg sm:max-w-[240px]"
-      />
-    </div>
+    <img
+      src={dataUrl}
+      alt={alt}
+      width={size}
+      height={size}
+      className="block h-auto w-full max-w-[220px] rounded-lg bg-white sm:max-w-[240px]"
+    />
   );
 }

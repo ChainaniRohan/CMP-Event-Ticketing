@@ -1,0 +1,440 @@
+import { useMemo, useState } from 'react';
+import { Download, FileSpreadsheet, Loader2, ShieldAlert } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { StaffAccessGate } from '../components/StaffAccessGate';
+import { useDashboardData } from '../hooks/useDashboardData';
+import { APP_CONFIG } from '../lib/config';
+import { authService, ROLE_PERMISSIONS } from '../services/authService';
+import {
+  formatDateTime,
+  formatINR,
+  getBookingCheckInStatus,
+  resolveMealPreference,
+} from '../utils/formatters';
+
+type ReportTab =
+  | 'event_wise'
+  | 'guest_list'
+  | 'check_in'
+  | 'pending_guests'
+  | 'partial_checkins'
+  | 'veg_nonveg'
+  | 'payments';
+
+function escapeCsvCell(value: unknown): string {
+  const str = String(value ?? '');
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function downloadCsvFile(filename: string, headers: string[], rows: unknown[][]): void {
+  const csvLines = [
+    headers.map(escapeCsvCell).join(','),
+    ...rows.map((row) => row.map(escapeCsvCell).join(',')),
+  ];
+  const csvContent = '\uFEFF' + csvLines.join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export function ReportsPage() {
+  const [selectedEventId, setSelectedEventId] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [activeTab, setActiveTab] = useState<ReportTab>('event_wise');
+
+  const actor = authService.getCurrentActor();
+  const canView = !actor || ROLE_PERMISSIONS.canViewDashboardAndReports(actor.role);
+
+  const dateFromIso = dateFrom ? new Date(`${dateFrom}T00:00:00`).toISOString() : null;
+  const dateToIso = dateTo ? new Date(`${dateTo}T23:59:59.999`).toISOString() : null;
+
+  const { data, isLoading, error, needsUnlock, markUnlocked } = useDashboardData({
+    eventId: selectedEventId || null,
+    dateFrom: dateFromIso,
+    dateTo: dateToIso,
+  });
+
+  const events = data?.events ?? [];
+  const bookings = data?.bookings ?? [];
+  const logs = data?.recent_logs ?? [];
+
+  const eventNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ev of events) map.set(ev.id, ev.name);
+    return map;
+  }, [events]);
+
+  const activeBookings = useMemo(
+    () => bookings.filter((b) => (b.booking_status ?? 'Confirmed') !== 'Cancelled'),
+    [bookings]
+  );
+
+  const eventWiseRows = useMemo(() => {
+    return events.map((ev, index) => {
+      const evBookings = activeBookings.filter((b) =>
+        b.event_id ? b.event_id === ev.id : index === 0
+      );
+      const totalGuests = evBookings.reduce((s, b) => s + b.total_tickets, 0);
+      const checkedIn = evBookings.reduce((s, b) => s + b.admitted_tickets, 0);
+      const received = evBookings.reduce((s, b) => s + (Number(b.amount_received) || 0), 0);
+      return {
+        eventName: ev.name,
+        eventDate: ev.event_date,
+        bookingsCount: evBookings.length,
+        totalGuests,
+        checkedIn,
+        pending: Math.max(0, totalGuests - checkedIn),
+        received,
+      };
+    });
+  }, [activeBookings, events]);
+
+  const pendingGuestsBookings = useMemo(
+    () => activeBookings.filter((b) => b.total_tickets - b.admitted_tickets > 0),
+    [activeBookings]
+  );
+
+  const partialCheckinBookings = useMemo(
+    () => activeBookings.filter((b) => b.admitted_tickets > 0 && b.admitted_tickets < b.total_tickets),
+    [activeBookings]
+  );
+
+  const handleExportCurrentCsv = () => {
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    if (activeTab === 'event_wise') {
+      downloadCsvFile(
+        `hotel-cm-park-event-report-${dateStamp}.csv`,
+        ['Event Name', 'Date', 'Active Bookings', 'Total Guests', 'Checked In', 'Pending', 'Amount Received (INR)'],
+        eventWiseRows.map((r) => [
+          r.eventName,
+          r.eventDate,
+          r.bookingsCount,
+          r.totalGuests,
+          r.checkedIn,
+          r.pending,
+          r.received,
+        ])
+      );
+      return;
+    }
+
+    if (activeTab === 'check_in') {
+      downloadCsvFile(
+        `hotel-cm-park-checkin-report-${dateStamp}.csv`,
+        ['Booking ID', 'Guest Name', 'Guests Admitted Now', 'Entry Time', 'Staff Member', 'Staff Role'],
+        logs.map((l) => [
+          l.booking_id,
+          l.customer_name ?? '',
+          l.admitted_now,
+          formatDateTime(l.entry_time),
+          l.staff_name ?? 'Staff',
+          l.staff_role ?? '',
+        ])
+      );
+      return;
+    }
+
+    const sourceList =
+      activeTab === 'pending_guests'
+        ? pendingGuestsBookings
+        : activeTab === 'partial_checkins'
+        ? partialCheckinBookings
+        : bookings;
+
+    downloadCsvFile(
+      `hotel-cm-park-${activeTab}-${dateStamp}.csv`,
+      [
+        'Booking ID',
+        'Guest Name',
+        'Mobile',
+        'Event',
+        'Booking Status',
+        'Total Guests',
+        'Checked In',
+        'Remaining',
+        'Check-in Status',
+        'Meal Preference',
+        'Payment Status',
+        'Amount Received (INR)',
+        'Refunded (INR)',
+        'Created At',
+      ],
+      sourceList.map((b) => [
+        b.booking_id,
+        b.customer_name,
+        b.mobile,
+        (b.event_id ? eventNameMap.get(b.event_id) : events[0]?.name) ?? 'New Year Bash 2027',
+        b.booking_status ?? 'Confirmed',
+        b.total_tickets,
+        b.admitted_tickets,
+        Math.max(0, b.total_tickets - b.admitted_tickets),
+        getBookingCheckInStatus(b),
+        resolveMealPreference(b) ?? 'Not Specified',
+        b.payment_status,
+        b.amount_received,
+        b.refunded_amount ?? 0,
+        formatDateTime(b.created_at),
+      ])
+    );
+  };
+
+  if (APP_CONFIG.isSupabaseConfigured && needsUnlock) {
+    return (
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        <StaffAccessGate
+          role="any"
+          title="Management Reports Sign In"
+          description="Sign in with an Admin or Manager account to view and export event reports."
+          onUnlocked={markUnlocked}
+        />
+      </main>
+    );
+  }
+
+  if (!canView) {
+    return (
+      <main className="mx-auto max-w-xl px-4 py-12 text-center">
+        <div className="cmp-card space-y-4 p-8">
+          <ShieldAlert className="mx-auto h-10 w-10 text-burgundy" />
+          <h2 className="font-display text-2xl font-bold text-charcoal">Reports Restricted</h2>
+          <p className="text-sm text-charcoal-muted">
+            Reports and exports are available to Admin and Manager roles only.
+          </p>
+          <Link to="/scanner" className="cmp-btn-primary w-full">
+            Go to Gate Scanner
+          </Link>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-2xl font-bold text-charcoal sm:text-3xl">
+            Reports &amp; CSV Exports
+          </h2>
+          <p className="text-sm text-charcoal-muted">
+            Generate live event, guest, check-in, meal preference, and payment reports from real records.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleExportCurrentCsv}
+          disabled={!data}
+          className="cmp-btn-primary"
+        >
+          <Download className="h-4 w-4" />
+          <span>Export CSV / Excel</span>
+        </button>
+      </div>
+
+      {/* Filters */}
+      <div className="cmp-card grid grid-cols-1 gap-3 p-4 sm:grid-cols-3 sm:p-5">
+        <div>
+          <label className="mb-1 block text-xs font-bold uppercase text-charcoal-muted">
+            Event
+          </label>
+          <select
+            value={selectedEventId}
+            onChange={(e) => setSelectedEventId(e.target.value)}
+            className="cmp-input py-2.5 text-sm"
+          >
+            <option value="">All Events</option>
+            {events.map((ev) => (
+              <option key={ev.id} value={ev.id}>
+                {ev.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs font-bold uppercase text-charcoal-muted">
+            From Date
+          </label>
+          <input
+            type="date"
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+            className="cmp-input py-2.5 text-sm"
+          />
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs font-bold uppercase text-charcoal-muted">
+            To Date
+          </label>
+          <input
+            type="date"
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+            className="cmp-input py-2.5 text-sm"
+          />
+        </div>
+      </div>
+
+      {/* Report Tabs */}
+      <div className="flex flex-wrap gap-2">
+        {(
+          [
+            ['event_wise', 'Event-wise Bookings'],
+            ['guest_list', 'Complete Guest List'],
+            ['check_in', 'Check-in Log Report'],
+            ['pending_guests', 'Pending Guests'],
+            ['partial_checkins', 'Partial Check-ins'],
+            ['veg_nonveg', 'Veg / Non-Veg Report'],
+            ['payments', 'Payment Report'],
+          ] as Array<[ReportTab, string]>
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setActiveTab(id)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
+              activeTab === id
+                ? 'border-burgundy bg-burgundy text-warmwhite'
+                : 'border-stone-300 bg-white text-charcoal hover:bg-lightgrey'
+            }`}
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+
+      {error && (
+        <div role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          {error}
+        </div>
+      )}
+
+      {isLoading && !data ? (
+        <div className="cmp-card flex items-center justify-center gap-3 py-14 text-sm text-charcoal-muted">
+          <Loader2 className="h-5 w-5 animate-spin text-burgundy" />
+          <span>Loading report data...</span>
+        </div>
+      ) : (
+        <div className="cmp-card overflow-x-auto">
+          {activeTab === 'event_wise' && (
+            <table className="w-full min-w-[680px] text-left text-sm">
+              <thead className="border-b border-stone-200 bg-warmwhite text-xs font-bold uppercase text-charcoal-muted">
+                <tr>
+                  <th className="px-4 py-3">Event</th>
+                  <th className="px-4 py-3">Date</th>
+                  <th className="px-4 py-3">Bookings</th>
+                  <th className="px-4 py-3">Total Guests</th>
+                  <th className="px-4 py-3">Checked In</th>
+                  <th className="px-4 py-3">Pending</th>
+                  <th className="px-4 py-3">Received</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {eventWiseRows.map((row) => (
+                  <tr key={row.eventName}>
+                    <td className="px-4 py-3 font-bold text-charcoal">{row.eventName}</td>
+                    <td className="px-4 py-3">{row.eventDate}</td>
+                    <td className="px-4 py-3">{row.bookingsCount}</td>
+                    <td className="px-4 py-3 font-bold">{row.totalGuests}</td>
+                    <td className="px-4 py-3 font-bold text-emerald-700">{row.checkedIn}</td>
+                    <td className="px-4 py-3 font-bold text-amber-700">{row.pending}</td>
+                    <td className="px-4 py-3 font-semibold">{formatINR(row.received)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
+          {activeTab === 'check_in' && (
+            <table className="w-full min-w-[680px] text-left text-sm">
+              <thead className="border-b border-stone-200 bg-warmwhite text-xs font-bold uppercase text-charcoal-muted">
+                <tr>
+                  <th className="px-4 py-3">Booking ID</th>
+                  <th className="px-4 py-3">Guest Name</th>
+                  <th className="px-4 py-3">Admitted Now</th>
+                  <th className="px-4 py-3">Entry Time</th>
+                  <th className="px-4 py-3">Staff Member</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {logs.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-8 text-center text-charcoal-muted">
+                      No check-in entries recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  logs.map((l) => (
+                    <tr key={l.id}>
+                      <td className="px-4 py-3 font-mono font-bold text-burgundy">
+                        {l.booking_id}
+                      </td>
+                      <td className="px-4 py-3 font-semibold">{l.customer_name || 'Guest'}</td>
+                      <td className="px-4 py-3 font-bold text-emerald-700">+{l.admitted_now}</td>
+                      <td className="px-4 py-3">{formatDateTime(l.entry_time)}</td>
+                      <td className="px-4 py-3 text-xs">{l.staff_name || 'Gate Staff'}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          )}
+
+          {activeTab !== 'event_wise' && activeTab !== 'check_in' && (
+            <table className="w-full min-w-[780px] text-left text-sm">
+              <thead className="border-b border-stone-200 bg-warmwhite text-xs font-bold uppercase text-charcoal-muted">
+                <tr>
+                  <th className="px-4 py-3">Booking ID</th>
+                  <th className="px-4 py-3">Guest Name</th>
+                  <th className="px-4 py-3">Booked</th>
+                  <th className="px-4 py-3">Checked In</th>
+                  <th className="px-4 py-3">Pending</th>
+                  <th className="px-4 py-3">Meal</th>
+                  <th className="px-4 py-3">Payment</th>
+                  <th className="px-4 py-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {(activeTab === 'pending_guests'
+                  ? pendingGuestsBookings
+                  : activeTab === 'partial_checkins'
+                  ? partialCheckinBookings
+                  : bookings
+                ).map((b) => (
+                  <tr key={b.id}>
+                    <td className="px-4 py-3 font-mono font-bold text-burgundy">
+                      {b.booking_id}
+                    </td>
+                    <td className="px-4 py-3 font-semibold">{b.customer_name}</td>
+                    <td className="px-4 py-3">{b.total_tickets}</td>
+                    <td className="px-4 py-3 font-bold text-emerald-700">{b.admitted_tickets}</td>
+                    <td className="px-4 py-3 font-bold text-amber-700">
+                      {Math.max(0, b.total_tickets - b.admitted_tickets)}
+                    </td>
+                    <td className="px-4 py-3">{resolveMealPreference(b) ?? '—'}</td>
+                    <td className="px-4 py-3">
+                      {b.payment_status} ({formatINR(b.amount_received)})
+                    </td>
+                    <td className="px-4 py-3">{getBookingCheckInStatus(b)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+    </main>
+  );
+}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { APP_CONFIG } from '../lib/config';
 import { bookingService } from '../services/bookingService';
-import type { Booking, CreateBookingInput } from '../types/booking';
+import type { Booking, CreateBookingInput, UpdateBookingInput } from '../types/booking';
 
 export function useBooking() {
   const [createdBooking, setCreatedBooking] = useState<Booking | null>(null);
@@ -40,6 +40,18 @@ export function useBooking() {
     [refreshDemoBookings]
   );
 
+  const updateExistingBooking = useCallback(
+    async (input: UpdateBookingInput): Promise<Booking> => {
+      const updated = await bookingService.updateBooking(input);
+      if (createdBooking?.booking_id === updated.booking_id) {
+        setCreatedBooking(updated);
+      }
+      await refreshDemoBookings();
+      return updated;
+    },
+    [createdBooking?.booking_id, refreshDemoBookings]
+  );
+
   const clearCreatedBooking = useCallback(() => {
     setCreatedBooking(null);
     setError(null);
@@ -63,6 +75,7 @@ export function useBooking() {
     error,
     setError,
     submitBooking,
+    updateExistingBooking,
     clearCreatedBooking,
     selectExistingDemoBooking,
     clearAllDemoBookings,

@@ -1,5 +1,5 @@
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
-import { verifyRoleAccessCode } from '../_shared/accessControl.ts';
+import { authorizeStaffRequest } from '../_shared/accessControl.ts';
 import { getSupabaseAdmin } from '../_shared/supabaseAdmin.ts';
 
 Deno.serve(async (req: Request) => {
@@ -11,12 +11,9 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'Method not allowed' }, 405);
   }
 
-  const accessCheck = verifyRoleAccessCode('gate_scanner', req.headers.get('x-access-code'));
-  if (!accessCheck.ok) {
-    return jsonResponse(
-      { error: accessCheck.message, code: accessCheck.code },
-      accessCheck.status
-    );
+  const auth = await authorizeStaffRequest(req, ['admin', 'manager', 'gate_staff']);
+  if (!auth.ok) {
+    return jsonResponse({ error: auth.message, code: auth.code }, auth.status);
   }
 
   try {
@@ -29,6 +26,22 @@ Deno.serve(async (req: Request) => {
       ? body.booking_id.trim()
       : '';
     const admitCount = Number(body?.admit_count);
+    const expectedEventId =
+      typeof body?.expected_event_id === 'string' && body.expected_event_id.trim()
+        ? body.expected_event_id.trim()
+        : null;
+    const allowBalanceOverride = Boolean(body?.allow_balance_override);
+
+    if (allowBalanceOverride && auth.actor.role !== 'admin' && auth.actor.role !== 'manager') {
+      return jsonResponse(
+        {
+          success: false,
+          code: 'FORBIDDEN_ROLE',
+          message: 'Only Admin or Manager can override an unpaid balance admission policy.',
+        },
+        403
+      );
+    }
 
     if (!lookup) {
       return jsonResponse(
@@ -48,6 +61,11 @@ Deno.serve(async (req: Request) => {
     const { data, error } = await supabase.rpc('redeem_cmp_ticket', {
       p_lookup: lookup,
       p_admit_count: admitCount,
+      p_expected_event_id: expectedEventId,
+      p_allow_balance_override: allowBalanceOverride,
+      p_staff_user_id: auth.actor.userId,
+      p_staff_name: auth.actor.fullName,
+      p_staff_role: auth.actor.role,
     });
 
     if (error) {
@@ -59,7 +77,11 @@ Deno.serve(async (req: Request) => {
       const status =
         data?.code === 'TICKET_NOT_FOUND'
           ? 404
-          : data?.code === 'ALREADY_REDEEMED' || data?.code === 'EXCEEDS_REMAINING'
+          : data?.code === 'ALREADY_REDEEMED' ||
+            data?.code === 'EXCEEDS_REMAINING' ||
+            data?.code === 'BOOKING_CANCELLED' ||
+            data?.code === 'WRONG_EVENT' ||
+            data?.code === 'PAYMENT_REQUIRED'
           ? 409
           : 400;
       return jsonResponse(data, status);

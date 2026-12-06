@@ -1,7 +1,16 @@
 import type { BookingValidationErrors, CreateBookingInput, PaymentStatus } from '../types/booking';
 
 const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
-const VALID_PAYMENT_STATUSES: PaymentStatus[] = ['Paid', 'Partial', 'Pending'];
+const VALID_PAYMENT_STATUSES: PaymentStatus[] = [
+  'Paid',
+  'Partial',
+  'Pending',
+  'Unpaid',
+  'Partially Paid',
+  'Fully Paid',
+  'Discounted',
+  'Refunded',
+];
 
 /**
  * Normalizes an Indian mobile number by stripping spaces, dashes, and optional +91/0 prefix.

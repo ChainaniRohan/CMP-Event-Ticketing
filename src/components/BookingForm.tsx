@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import {
+  CalendarDays,
   IndianRupee,
   Loader2,
   MessageSquareText,
@@ -10,11 +11,21 @@ import {
   RotateCcw,
   Ticket,
   User,
+  Utensils,
 } from 'lucide-react';
-import type { BookingValidationErrors, CreateBookingInput, PaymentStatus } from '../types/booking';
+import type {
+  BookingStatus,
+  BookingValidationErrors,
+  CreateBookingInput,
+  HotelEvent,
+  MealPreference,
+  PaymentMethod,
+  PaymentStatus,
+} from '../types/booking';
 import { validateBookingInput } from '../utils/validation';
 
 interface BookingFormProps {
+  events?: HotelEvent[];
   isSubmitting: boolean;
   serverError: string | null;
   onSubmit: (input: CreateBookingInput) => Promise<void>;
@@ -26,11 +37,19 @@ const INITIAL_FORM = {
   mobile: '',
   total_tickets: 1,
   amount_received: '0',
-  payment_status: 'Paid' as PaymentStatus,
+  total_amount: '',
+  discount_amount: '0',
+  discount_reason: '',
+  payment_method: 'Cash' as PaymentMethod,
+  transaction_ref: '',
+  payment_status: 'Fully Paid' as PaymentStatus,
+  booking_status: 'Confirmed' as BookingStatus,
+  meal_preference: '' as '' | MealPreference,
   comments: '',
 };
 
 export function BookingForm({
+  events = [],
   isSubmitting,
   serverError,
   onSubmit,
@@ -40,16 +59,36 @@ export function BookingForm({
   const [mobile, setMobile] = useState(INITIAL_FORM.mobile);
   const [totalTickets, setTotalTickets] = useState<number>(INITIAL_FORM.total_tickets);
   const [amountReceived, setAmountReceived] = useState(INITIAL_FORM.amount_received);
+  const [totalAmount, setTotalAmount] = useState(INITIAL_FORM.total_amount);
+  const [discountAmount, setDiscountAmount] = useState(INITIAL_FORM.discount_amount);
+  const [discountReason, setDiscountReason] = useState(INITIAL_FORM.discount_reason);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(INITIAL_FORM.payment_method);
+  const [transactionRef, setTransactionRef] = useState(INITIAL_FORM.transaction_ref);
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>(INITIAL_FORM.payment_status);
+  const [bookingStatus, setBookingStatus] = useState<BookingStatus>(INITIAL_FORM.booking_status);
+  const [mealPreference, setMealPreference] = useState<'' | MealPreference>(
+    INITIAL_FORM.meal_preference
+  );
+  const [selectedEventId, setSelectedEventId] = useState<string>(() => events[0]?.id ?? '');
   const [comments, setComments] = useState(INITIAL_FORM.comments);
   const [errors, setErrors] = useState<BookingValidationErrors>({});
+
+  const selectedEvent = events.find((e) => e.id === (selectedEventId || events[0]?.id));
 
   const handleReset = () => {
     setCustomerName(INITIAL_FORM.customer_name);
     setMobile(INITIAL_FORM.mobile);
     setTotalTickets(INITIAL_FORM.total_tickets);
     setAmountReceived(INITIAL_FORM.amount_received);
+    setTotalAmount(INITIAL_FORM.total_amount);
+    setDiscountAmount(INITIAL_FORM.discount_amount);
+    setDiscountReason(INITIAL_FORM.discount_reason);
+    setPaymentMethod(INITIAL_FORM.payment_method);
+    setTransactionRef(INITIAL_FORM.transaction_ref);
     setPaymentStatus(INITIAL_FORM.payment_status);
+    setBookingStatus(INITIAL_FORM.booking_status);
+    setMealPreference(INITIAL_FORM.meal_preference);
+    setSelectedEventId(events[0]?.id ?? '');
     setComments(INITIAL_FORM.comments);
     setErrors({});
     onClearServerError();
@@ -60,12 +99,28 @@ export function BookingForm({
     onClearServerError();
 
     const parsedAmount = amountReceived.trim() === '' ? 0 : Number(amountReceived);
+    const parsedDiscount = discountAmount.trim() === '' ? 0 : Number(discountAmount);
+    const parsedTotalAmount =
+      totalAmount.trim() !== ''
+        ? Number(totalAmount)
+        : selectedEvent?.ticket_price
+        ? selectedEvent.ticket_price * totalTickets
+        : null;
+
     const payload: CreateBookingInput = {
       customer_name: customerName,
       mobile,
       total_tickets: totalTickets,
       amount_received: parsedAmount,
+      total_amount: parsedTotalAmount,
+      discount_amount: parsedDiscount,
+      discount_reason: discountReason.trim() || undefined,
+      payment_method: paymentMethod,
+      transaction_ref: transactionRef.trim() || undefined,
       payment_status: paymentStatus,
+      booking_status: bookingStatus,
+      meal_preference: mealPreference || null,
+      event_id: selectedEventId || events[0]?.id || null,
       comments,
     };
 
@@ -86,6 +141,8 @@ export function BookingForm({
     }
   };
 
+  const parsedDiscountNum = Number(discountAmount) || 0;
+
   return (
     <div className="cmp-card overflow-hidden">
       <div className="border-b border-champagne/30 bg-champagne-muted/60 px-5 py-4 sm:px-7">
@@ -93,17 +150,36 @@ export function BookingForm({
           New Guest Booking
         </h2>
         <p className="mt-0.5 text-sm text-charcoal-muted">
-          Register guest details to issue an official QR digital ticket.
+          Register guest details to generate a non-sequential Booking ID and exclusive QR party pass.
         </p>
       </div>
 
       <form onSubmit={handleSubmit} noValidate className="space-y-5 p-5 sm:p-7">
-        {/* Customer Name */}
+        {events.length > 0 && (
+          <div>
+            <label htmlFor="booking-event" className="mb-1.5 block text-sm font-semibold text-charcoal">
+              Event
+            </label>
+            <div className="relative">
+              <CalendarDays className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+              <select
+                id="booking-event"
+                value={selectedEventId || events[0]?.id || ''}
+                onChange={(e) => setSelectedEventId(e.target.value)}
+                className="cmp-input pl-10"
+              >
+                {events.map((ev) => (
+                  <option key={ev.id} value={ev.id}>
+                    {ev.name} ({ev.event_date})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+
         <div>
-          <label
-            htmlFor="customer-name"
-            className="mb-1.5 block text-sm font-semibold text-charcoal"
-          >
+          <label htmlFor="customer-name" className="mb-1.5 block text-sm font-semibold text-charcoal">
             Customer Name <span className="text-burgundy">*</span>
           </label>
           <div className="relative">
@@ -115,9 +191,7 @@ export function BookingForm({
               value={customerName}
               onChange={(e) => {
                 setCustomerName(e.target.value);
-                if (errors.customer_name) {
-                  setErrors((prev) => ({ ...prev, customer_name: undefined }));
-                }
+                if (errors.customer_name) setErrors((prev) => ({ ...prev, customer_name: undefined }));
               }}
               placeholder="e.g., Rahul Sharma"
               className={`cmp-input pl-10 ${errors.customer_name ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-200' : ''}`}
@@ -128,13 +202,9 @@ export function BookingForm({
           )}
         </div>
 
-        {/* Mobile Number + Number of Tickets */}
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
           <div>
-            <label
-              htmlFor="mobile-number"
-              className="mb-1.5 block text-sm font-semibold text-charcoal"
-            >
+            <label htmlFor="mobile-number" className="mb-1.5 block text-sm font-semibold text-charcoal">
               Mobile Number <span className="text-burgundy">*</span>
             </label>
             <div className="relative">
@@ -147,9 +217,7 @@ export function BookingForm({
                 value={mobile}
                 onChange={(e) => {
                   setMobile(e.target.value);
-                  if (errors.mobile) {
-                    setErrors((prev) => ({ ...prev, mobile: undefined }));
-                  }
+                  if (errors.mobile) setErrors((prev) => ({ ...prev, mobile: undefined }));
                 }}
                 placeholder="10-digit Indian mobile (e.g., 9876543210)"
                 className={`cmp-input pl-10 ${errors.mobile ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-200' : ''}`}
@@ -161,10 +229,7 @@ export function BookingForm({
           </div>
 
           <div>
-            <label
-              htmlFor="total-tickets"
-              className="mb-1.5 block text-sm font-semibold text-charcoal"
-            >
+            <label htmlFor="total-tickets" className="mb-1.5 block text-sm font-semibold text-charcoal">
               Number of Tickets <span className="text-burgundy">*</span>
             </label>
             <div className="flex items-center gap-2">
@@ -173,7 +238,7 @@ export function BookingForm({
                 aria-label="Decrease ticket count"
                 onClick={() => adjustTickets(-1)}
                 disabled={totalTickets <= 1}
-                className="flex h-[52px] w-12 shrink-0 items-center justify-center rounded-xl border border-stone-300 bg-white text-charcoal transition-colors hover:bg-lightgrey disabled:opacity-40"
+                className="flex h-[52px] w-12 shrink-0 items-center justify-center rounded-xl border border-stone-300 bg-white text-charcoal hover:bg-lightgrey disabled:opacity-40"
               >
                 <Minus className="h-4 w-4" />
               </button>
@@ -191,9 +256,7 @@ export function BookingForm({
                   onChange={(e) => {
                     const val = parseInt(e.target.value, 10);
                     setTotalTickets(Number.isNaN(val) ? 0 : val);
-                    if (errors.total_tickets) {
-                      setErrors((prev) => ({ ...prev, total_tickets: undefined }));
-                    }
+                    if (errors.total_tickets) setErrors((prev) => ({ ...prev, total_tickets: undefined }));
                   }}
                   className={`cmp-input pl-10 text-center font-bold ${errors.total_tickets ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-200' : ''}`}
                 />
@@ -203,7 +266,7 @@ export function BookingForm({
                 type="button"
                 aria-label="Increase ticket count"
                 onClick={() => adjustTickets(1)}
-                className="flex h-[52px] w-12 shrink-0 items-center justify-center rounded-xl border border-stone-300 bg-white text-charcoal transition-colors hover:bg-lightgrey"
+                className="flex h-[52px] w-12 shrink-0 items-center justify-center rounded-xl border border-stone-300 bg-white text-charcoal hover:bg-lightgrey"
               >
                 <Plus className="h-4 w-4" />
               </button>
@@ -214,13 +277,32 @@ export function BookingForm({
           </div>
         </div>
 
-        {/* Amount Received + Payment Status */}
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div>
-            <label
-              htmlFor="amount-received"
-              className="mb-1.5 block text-sm font-semibold text-charcoal"
-            >
+            <label htmlFor="total-amount" className="mb-1.5 block text-sm font-semibold text-charcoal">
+              Total Booking Value (INR)
+            </label>
+            <div className="relative">
+              <IndianRupee className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+              <input
+                id="total-amount"
+                type="number"
+                min={0}
+                step="1"
+                value={totalAmount}
+                onChange={(e) => setTotalAmount(e.target.value)}
+                placeholder={
+                  selectedEvent?.ticket_price
+                    ? String(selectedEvent.ticket_price * Math.max(1, totalTickets))
+                    : 'Auto / Optional'
+                }
+                className="cmp-input pl-10"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="amount-received" className="mb-1.5 block text-sm font-semibold text-charcoal">
               Amount Received (INR)
             </label>
             <div className="relative">
@@ -230,28 +312,15 @@ export function BookingForm({
                 type="number"
                 min={0}
                 step="1"
-                inputMode="decimal"
                 value={amountReceived}
-                onChange={(e) => {
-                  setAmountReceived(e.target.value);
-                  if (errors.amount_received) {
-                    setErrors((prev) => ({ ...prev, amount_received: undefined }));
-                  }
-                }}
-                placeholder="0"
-                className={`cmp-input pl-10 ${errors.amount_received ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-200' : ''}`}
+                onChange={(e) => setAmountReceived(e.target.value)}
+                className="cmp-input pl-10"
               />
             </div>
-            {errors.amount_received && (
-              <p className="mt-1.5 text-xs font-medium text-rose-700">{errors.amount_received}</p>
-            )}
           </div>
 
           <div>
-            <label
-              htmlFor="payment-status"
-              className="mb-1.5 block text-sm font-semibold text-charcoal"
-            >
+            <label htmlFor="payment-status" className="mb-1.5 block text-sm font-semibold text-charcoal">
               Payment Status
             </label>
             <select
@@ -260,47 +329,139 @@ export function BookingForm({
               onChange={(e) => setPaymentStatus(e.target.value as PaymentStatus)}
               className="cmp-input"
             >
-              <option value="Paid">Paid</option>
-              <option value="Partial">Partial</option>
-              <option value="Pending">Pending</option>
+              <option value="Fully Paid">Fully Paid</option>
+              <option value="Partially Paid">Partially Paid</option>
+              <option value="Unpaid">Unpaid</option>
+              <option value="Discounted">Discounted</option>
             </select>
-            {errors.payment_status && (
-              <p className="mt-1.5 text-xs font-medium text-rose-700">{errors.payment_status}</p>
-            )}
           </div>
         </div>
 
-        {/* Comments */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div>
+            <label htmlFor="payment-method" className="mb-1.5 block text-sm font-semibold text-charcoal">
+              Payment Method
+            </label>
+            <select
+              id="payment-method"
+              value={paymentMethod}
+              onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+              className="cmp-input"
+            >
+              <option value="Cash">Cash</option>
+              <option value="UPI">UPI</option>
+              <option value="Card">Card</option>
+              <option value="Bank Transfer">Bank Transfer</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="transaction-ref" className="mb-1.5 block text-sm font-semibold text-charcoal">
+              Transaction Reference
+            </label>
+            <input
+              id="transaction-ref"
+              type="text"
+              value={transactionRef}
+              onChange={(e) => setTransactionRef(e.target.value)}
+              placeholder="UPI Ref / Receipt #"
+              className="cmp-input"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="discount-amount" className="mb-1.5 block text-sm font-semibold text-charcoal">
+              Approved Discount (INR)
+            </label>
+            <input
+              id="discount-amount"
+              type="number"
+              min={0}
+              value={discountAmount}
+              onChange={(e) => setDiscountAmount(e.target.value)}
+              className="cmp-input"
+            />
+          </div>
+        </div>
+
+        {parsedDiscountNum > 0 && (
+          <div>
+            <label htmlFor="discount-reason" className="mb-1.5 block text-sm font-semibold text-charcoal">
+              Discount Reason <span className="text-burgundy">*</span>
+            </label>
+            <input
+              id="discount-reason"
+              type="text"
+              required
+              value={discountReason}
+              onChange={(e) => setDiscountReason(e.target.value)}
+              placeholder="e.g., Corporate group discount approved by Manager"
+              className="cmp-input"
+            />
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+          <div>
+            <label htmlFor="booking-status" className="mb-1.5 block text-sm font-semibold text-charcoal">
+              Booking Status
+            </label>
+            <select
+              id="booking-status"
+              value={bookingStatus}
+              onChange={(e) => setBookingStatus(e.target.value as BookingStatus)}
+              className="cmp-input"
+            >
+              <option value="Confirmed">Confirmed</option>
+              <option value="Pending">Pending</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="meal-preference" className="mb-1.5 block text-sm font-semibold text-charcoal">
+              Veg / Non-Veg Preference
+            </label>
+            <div className="relative">
+              <Utensils className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+              <select
+                id="meal-preference"
+                value={mealPreference}
+                onChange={(e) => setMealPreference(e.target.value as '' | MealPreference)}
+                className="cmp-input pl-10"
+              >
+                <option value="">Not Specified</option>
+                <option value="Veg">Veg</option>
+                <option value="Non-Veg">Non-Veg</option>
+                <option value="Veg & Non-Veg">Veg &amp; Non-Veg</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
         <div>
-          <label
-            htmlFor="booking-comments"
-            className="mb-1.5 block text-sm font-semibold text-charcoal"
-          >
+          <label htmlFor="booking-comments" className="mb-1.5 block text-sm font-semibold text-charcoal">
             Comments <span className="font-normal text-charcoal-muted">(Optional)</span>
           </label>
           <div className="relative">
-            <MessageSquareText className="pointer-events-none left-3.5 top-3.5 absolute h-4 w-4 text-stone-400" />
+            <MessageSquareText className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-stone-400" />
             <textarea
               id="booking-comments"
-              rows={3}
+              rows={2}
               value={comments}
               onChange={(e) => setComments(e.target.value)}
-              placeholder="VIP table request, couple entry, balance due at gate, etc."
-              className="cmp-input min-h-[88px] pl-10"
+              placeholder="VIP table request, couple entry, etc."
+              className="cmp-input min-h-[76px] pl-10"
             />
           </div>
         </div>
 
         {serverError && (
-          <div
-            role="alert"
-            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800"
-          >
+          <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">
             {serverError}
           </div>
         )}
 
-        {/* Actions */}
         <div className="flex flex-col gap-3 pt-2 sm:flex-row">
           <button type="submit" disabled={isSubmitting} className="cmp-btn-primary flex-1">
             {isSubmitting ? (
@@ -316,12 +477,7 @@ export function BookingForm({
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={handleReset}
-            disabled={isSubmitting}
-            className="cmp-btn-secondary sm:w-44"
-          >
+          <button type="button" onClick={handleReset} disabled={isSubmitting} className="cmp-btn-secondary sm:w-44">
             <RotateCcw className="h-4 w-4" />
             <span>Reset Form</span>
           </button>

@@ -1,9 +1,20 @@
 import { APP_CONFIG } from '../lib/config';
-import { invokeEdgeFunction } from '../lib/supabaseClient';
+import { invokeEdgeFunction, supabase } from '../lib/supabaseClient';
+import type { AppUserRole, StaffActivityLog, StaffProfile } from '../types/booking';
+import { demoRepository } from './demoRepository';
 
 export type StaffRole = 'front_office' | 'gate_scanner';
 
+export interface AuthenticatedStaffActor {
+  authType: 'supabase_auth' | 'access_code' | 'demo';
+  userId: string | null;
+  email: string | null;
+  fullName: string;
+  role: AppUserRole;
+}
+
 const ACCESS_STORAGE_PREFIX = 'cmp_nyb_2027_access_';
+const ACTOR_CACHE_KEY = 'cmp_nyb_2027_actor_cache';
 
 interface VerifyAccessResponse {
   valid?: boolean;
@@ -24,6 +35,35 @@ export class AccessUnauthorizedError extends Error {
   }
 }
 
+function setCachedActor(actor: AuthenticatedStaffActor | null): void {
+  if (typeof window === 'undefined' || !window.sessionStorage) return;
+  if (!actor) {
+    window.sessionStorage.removeItem(ACTOR_CACHE_KEY);
+  } else {
+    window.sessionStorage.setItem(ACTOR_CACHE_KEY, JSON.stringify(actor));
+  }
+}
+
+function getCachedActor(): AuthenticatedStaffActor | null {
+  if (typeof window === 'undefined' || !window.sessionStorage) return null;
+  const raw = window.sessionStorage.getItem(ACTOR_CACHE_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as AuthenticatedStaffActor;
+  } catch {
+    return null;
+  }
+}
+
+export const ROLE_PERMISSIONS = {
+  canManageStaff: (role: AppUserRole) => role === 'admin',
+  canManageEvents: (role: AppUserRole) => role === 'admin' || role === 'manager',
+  canManageBookings: (role: AppUserRole) => role === 'admin' || role === 'manager',
+  canViewDashboardAndReports: (role: AppUserRole) => role === 'admin' || role === 'manager',
+  canUseScanner: (role: AppUserRole) =>
+    role === 'admin' || role === 'manager' || role === 'gate_staff',
+};
+
 export const authService = {
   getStoredAccessCode(role: StaffRole): string | null {
     if (typeof window === 'undefined' || !window.sessionStorage) {
@@ -32,18 +72,203 @@ export const authService = {
     return window.sessionStorage.getItem(getStorageKey(role));
   },
 
+  getAnyStoredAccessCode(): string | null {
+    return (
+      this.getStoredAccessCode('front_office') ??
+      this.getStoredAccessCode('gate_scanner')
+    );
+  },
+
+  getCurrentActor(): AuthenticatedStaffActor | null {
+    if (!APP_CONFIG.isSupabaseConfigured) {
+      const demo = demoRepository.getActiveDemoStaff();
+      return {
+        authType: 'demo',
+        userId: demo.user_id,
+        email: demo.email,
+        fullName: demo.full_name,
+        role: demo.role,
+      };
+    }
+
+    const cached = getCachedActor();
+    if (cached) return cached;
+
+    if (this.getStoredAccessCode('front_office')) {
+      return {
+        authType: 'access_code',
+        userId: null,
+        email: null,
+        fullName: 'Front Office Staff',
+        role: 'manager',
+      };
+    }
+
+    if (this.getStoredAccessCode('gate_scanner')) {
+      return {
+        authType: 'access_code',
+        userId: null,
+        email: null,
+        fullName: 'Gate Staff',
+        role: 'gate_staff',
+      };
+    }
+
+    return null;
+  },
+
+  async resolveSessionActor(): Promise<AuthenticatedStaffActor | null> {
+    if (!APP_CONFIG.isSupabaseConfigured) {
+      return this.getCurrentActor();
+    }
+
+    if (supabase) {
+      const { data } = await supabase.auth.getSession();
+      if (data?.session?.access_token) {
+        const res = await invokeEdgeFunction<{ actor?: AuthenticatedStaffActor; error?: string }>(
+          'admin-staff',
+          { action: 'me' }
+        );
+        if (res.ok && res.data?.actor) {
+          setCachedActor(res.data.actor);
+          return res.data.actor;
+        }
+        await supabase.auth.signOut().catch(() => {});
+        setCachedActor(null);
+      }
+    }
+
+    return this.getCurrentActor();
+  },
+
   isRoleUnlocked(role: StaffRole): boolean {
     if (!APP_CONFIG.isSupabaseConfigured) {
       return true;
     }
+    const actor = this.getCurrentActor();
+    if (actor) {
+      if (role === 'front_office') {
+        return ROLE_PERMISSIONS.canManageBookings(actor.role);
+      }
+      return ROLE_PERMISSIONS.canUseScanner(actor.role);
+    }
     const code = this.getStoredAccessCode(role);
     return Boolean(code && code.trim().length > 0);
+  },
+
+  isAnyRoleUnlocked(): boolean {
+    if (!APP_CONFIG.isSupabaseConfigured) {
+      return true;
+    }
+    return Boolean(this.getCurrentActor() || this.getAnyStoredAccessCode());
   },
 
   clearAccessCode(role: StaffRole): void {
     if (typeof window !== 'undefined' && window.sessionStorage) {
       window.sessionStorage.removeItem(getStorageKey(role));
     }
+  },
+
+  clearAllAccessCodes(): void {
+    this.clearAccessCode('front_office');
+    this.clearAccessCode('gate_scanner');
+    setCachedActor(null);
+  },
+
+  async signOut(): Promise<void> {
+    this.clearAllAccessCodes();
+    if (APP_CONFIG.isSupabaseConfigured && supabase) {
+      await supabase.auth.signOut().catch(() => {});
+    }
+  },
+
+  async signInWithEmail(email: string, password: string): Promise<AuthenticatedStaffActor> {
+    if (!APP_CONFIG.isSupabaseConfigured || !supabase) {
+      const found = demoRepository
+        .getStaffList()
+        .find((s) => s.email.toLowerCase() === email.trim().toLowerCase());
+      if (!found) {
+        throw new AccessUnauthorizedError('Demo staff email not found.', 'INVALID_CREDENTIALS');
+      }
+      demoRepository.setActiveDemoStaff(found.user_id);
+      return this.getCurrentActor()!;
+    }
+
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+
+    if (error || !data?.session) {
+      throw new AccessUnauthorizedError(
+        error?.message || 'Invalid email or password.',
+        'INVALID_CREDENTIALS'
+      );
+    }
+
+    const meRes = await invokeEdgeFunction<{ actor?: AuthenticatedStaffActor; error?: string; code?: string }>(
+      'admin-staff',
+      { action: 'me' }
+    );
+
+    if (!meRes.ok || !meRes.data?.actor) {
+      await supabase.auth.signOut().catch(() => {});
+      throw new AccessUnauthorizedError(
+        meRes.data?.error || 'Account is not authorized for Hotel CM Park staff access.',
+        meRes.data?.code || 'NO_STAFF_PROFILE'
+      );
+    }
+
+    setCachedActor(meRes.data.actor);
+    return meRes.data.actor;
+  },
+
+  async getBootstrapStatus(): Promise<{ needs_bootstrap: boolean; table_ready: boolean }> {
+    if (!APP_CONFIG.isSupabaseConfigured) {
+      return { needs_bootstrap: false, table_ready: true };
+    }
+    const res = await invokeEdgeFunction<{ needs_bootstrap?: boolean; table_ready?: boolean }>(
+      'admin-staff',
+      { action: 'bootstrap_status' }
+    );
+    if (!res.ok) {
+      return { needs_bootstrap: false, table_ready: false };
+    }
+    return {
+      needs_bootstrap: Boolean(res.data?.needs_bootstrap),
+      table_ready: Boolean(res.data?.table_ready),
+    };
+  },
+
+  async bootstrapFirstAdmin(input: {
+    email: string;
+    password: string;
+    full_name: string;
+    setup_code: string;
+  }): Promise<AuthenticatedStaffActor> {
+    if (!APP_CONFIG.isSupabaseConfigured) {
+      throw new Error('Admin bootstrap is only used in Supabase Production Mode.');
+    }
+
+    const res = await invokeEdgeFunction<{ profile?: StaffProfile; error?: string; code?: string }>(
+      'admin-staff',
+      {
+        action: 'bootstrap_admin',
+        email: input.email.trim(),
+        password: input.password,
+        full_name: input.full_name.trim(),
+        setup_code: input.setup_code.trim(),
+      }
+    );
+
+    if (!res.ok || !res.data?.profile) {
+      throw new AccessUnauthorizedError(
+        res.data?.error || 'Unable to create initial Admin account.',
+        res.data?.code || 'BOOTSTRAP_FAILED'
+      );
+    }
+
+    return this.signInWithEmail(input.email.trim(), input.password);
   },
 
   async verifyAndStoreAccessCode(role: StaffRole, accessCode: string): Promise<void> {
@@ -53,7 +278,6 @@ export const authService = {
     }
 
     if (!APP_CONFIG.isSupabaseConfigured) {
-      // Demo Mode never requires or stores production access codes
       return;
     }
 
@@ -72,6 +296,105 @@ export const authService = {
 
     if (typeof window !== 'undefined' && window.sessionStorage) {
       window.sessionStorage.setItem(getStorageKey(role), trimmed);
+      setCachedActor({
+        authType: 'access_code',
+        userId: null,
+        email: null,
+        fullName: role === 'front_office' ? 'Front Office Staff' : 'Gate Staff',
+        role: role === 'front_office' ? 'manager' : 'gate_staff',
+      });
     }
+  },
+
+  async listStaffAndActivity(): Promise<{
+    staff: StaffProfile[];
+    activity_logs: StaffActivityLog[];
+  }> {
+    if (!APP_CONFIG.isSupabaseConfigured) {
+      return {
+        staff: demoRepository.getStaffList(),
+        activity_logs: demoRepository.getActivityLogs(),
+      };
+    }
+
+    const res = await invokeEdgeFunction<{
+      staff?: StaffProfile[];
+      activity_logs?: StaffActivityLog[];
+      error?: string;
+      code?: string;
+    }>('admin-staff', { action: 'list' });
+
+    if (res.status === 401 || res.status === 403) {
+      throw new AccessUnauthorizedError(
+        res.data?.error || 'Admin authentication required.',
+        res.data?.code || 'FORBIDDEN'
+      );
+    }
+
+    if (!res.ok) {
+      throw new Error(res.data?.error || 'Failed to load staff directory.');
+    }
+
+    return {
+      staff: res.data?.staff ?? [],
+      activity_logs: res.data?.activity_logs ?? [],
+    };
+  },
+
+  async createStaffMember(input: {
+    email: string;
+    password: string;
+    full_name: string;
+    role: AppUserRole;
+  }): Promise<StaffProfile> {
+    if (!APP_CONFIG.isSupabaseConfigured) {
+      return demoRepository.createDemoStaff({
+        email: input.email,
+        full_name: input.full_name,
+        role: input.role,
+      });
+    }
+
+    const res = await invokeEdgeFunction<{ staff_member?: StaffProfile; error?: string }>(
+      'admin-staff',
+      {
+        action: 'create',
+        email: input.email.trim(),
+        password: input.password,
+        full_name: input.full_name.trim(),
+        role: input.role,
+      }
+    );
+
+    if (!res.ok || !res.data?.staff_member) {
+      throw new Error(res.data?.error || 'Failed to create staff member.');
+    }
+
+    return res.data.staff_member;
+  },
+
+  async updateStaffMember(input: {
+    user_id: string;
+    full_name?: string;
+    role?: AppUserRole;
+    is_active?: boolean;
+  }): Promise<StaffProfile> {
+    if (!APP_CONFIG.isSupabaseConfigured) {
+      return demoRepository.updateDemoStaff(input);
+    }
+
+    const res = await invokeEdgeFunction<{ staff_member?: StaffProfile; error?: string }>(
+      'admin-staff',
+      {
+        action: 'update',
+        ...input,
+      }
+    );
+
+    if (!res.ok || !res.data?.staff_member) {
+      throw new Error(res.data?.error || 'Failed to update staff member.');
+    }
+
+    return res.data.staff_member;
   },
 };

@@ -6,8 +6,29 @@ verify_jwt = false
 [functions.create-booking]
 verify_jwt = false
 
+[functions.update-booking]
+verify_jwt = false
+
 [functions.verify-ticket]
 verify_jwt = false
 
 [functions.redeem-ticket]
+verify_jwt = false
+
+[functions.get-dashboard]
+verify_jwt = false
+
+[functions.manage-events]
+verify_jwt = false
+
+[functions.admin-staff]
+verify_jwt = false
+
+[functions.settle-payment]
+verify_jwt = false
+
+[functions.reverse-checkin]
+verify_jwt = false
+
+[functions.guest-checkout]
 verify_jwt = false

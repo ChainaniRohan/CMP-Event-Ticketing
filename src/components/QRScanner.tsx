@@ -8,6 +8,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useQRScanner } from '../hooks/useQRScanner';
+import { EVENT_CONFIG } from '../lib/config';
 
 interface QRScannerProps {
   isBusy: boolean;
@@ -34,25 +35,25 @@ export function QRScanner({ isBusy, onTokenCaptured }: QRScannerProps) {
     <div className="space-y-5">
       {/* Camera Scanner Card */}
       <div className="cmp-card overflow-hidden">
-        <div className="border-b border-champagne/30 bg-champagne-muted/60 px-5 py-4 sm:px-6">
+        <div className="border-b border-champagne/30 bg-gradient-to-r from-[#230B13] via-burgundy to-[#3A101E] px-5 py-4 text-warmwhite sm:px-6">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <h2 className="font-display text-xl font-bold text-charcoal">
+              <h2 className="font-display text-xl font-bold text-warmwhite">
                 Camera QR Scanner
               </h2>
-              <p className="mt-0.5 text-xs text-charcoal-muted sm:text-sm">
-                Point the rear camera at the guest&apos;s QR ticket.
+              <p className="mt-0.5 text-xs text-champagne-light/90 sm:text-sm">
+                {EVENT_CONFIG.gateInstruction}
               </p>
             </div>
             <span
-              className={`rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wide ${
+              className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wide ${
                 status === 'scanning'
-                  ? 'bg-emerald-100 text-emerald-800'
+                  ? 'bg-emerald-500 text-white'
                   : status === 'starting'
-                  ? 'bg-amber-100 text-amber-800'
+                  ? 'bg-amber-400 text-charcoal'
                   : status === 'error'
-                  ? 'bg-rose-100 text-rose-800'
-                  : 'bg-lightgrey text-charcoal-muted'
+                  ? 'bg-rose-500 text-white'
+                  : 'bg-white/15 text-champagne-light'
               }`}
             >
               {status === 'scanning'
@@ -73,7 +74,7 @@ export function QRScanner({ isBusy, onTokenCaptured }: QRScannerProps) {
           <div className="relative overflow-hidden rounded-2xl border-2 border-dashed border-champagne/70 bg-charcoal/5">
             <div
               id={SCANNER_ELEMENT_ID}
-              className={status === 'scanning' || status === 'starting' ? 'min-h-[260px]' : 'hidden'}
+              className={status === 'scanning' || status === 'starting' ? 'min-h-[270px]' : 'hidden'}
             />
 
             {status !== 'scanning' && status !== 'starting' && (
@@ -84,10 +85,10 @@ export function QRScanner({ isBusy, onTokenCaptured }: QRScannerProps) {
                 <p className="text-sm font-semibold text-charcoal">
                   {status === 'paused'
                     ? 'QR Code Captured'
-                    : 'Camera scanner is paused'}
+                    : 'Camera scanner is ready'}
                 </p>
                 <p className="mt-1 max-w-xs text-xs text-charcoal-muted">
-                  Tap &ldquo;Start Scanner&rdquo; below to request camera access and scan guest passes at the Terrace Cafe entrance.
+                  Tap &ldquo;Start Scanner&rdquo; below to request rear camera access at the Hotel CM Park gate.
                 </p>
               </div>
             )}
@@ -153,7 +154,7 @@ export function QRScanner({ isBusy, onTokenCaptured }: QRScannerProps) {
           Manual Booking ID / Token Lookup
         </h3>
         <p className="mt-0.5 text-xs text-charcoal-muted">
-          Backup option if the guest&apos;s screen is cracked or camera is unavailable.
+          Backup lookup if the guest&apos;s screen is dim, cracked, or camera is unavailable.
         </p>
 
         <form onSubmit={handleManualSubmit} className="mt-3 flex flex-col gap-2.5 sm:flex-row">

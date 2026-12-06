@@ -15,8 +15,8 @@ export function getSupabaseClient(): SupabaseClient | null {
   if (!clientInstance) {
     clientInstance = createClient(APP_CONFIG.supabaseUrl, APP_CONFIG.supabasePublishableKey, {
       auth: {
-        persistSession: false,
-        autoRefreshToken: false,
+        persistSession: true,
+        autoRefreshToken: true,
       },
     });
   }
@@ -33,8 +33,8 @@ export interface EdgeFunctionResponse<T> {
 }
 
 /**
- * Calls a Supabase Edge Function with the publishable key and optional staff access code.
- * Preserves exact HTTP status and JSON body for clean domain error handling.
+ * Calls a Supabase Edge Function with the publishable key, active Supabase Auth
+ * user JWT (if signed in), and optional legacy staff access code.
  */
 export async function invokeEdgeFunction<T>(
   functionName: string,
@@ -53,6 +53,14 @@ export async function invokeEdgeFunction<T>(
     apikey: APP_CONFIG.supabasePublishableKey,
     Authorization: `Bearer ${APP_CONFIG.supabasePublishableKey}`,
   };
+
+  if (clientInstance) {
+    const { data } = await clientInstance.auth.getSession();
+    const userJwt = data?.session?.access_token;
+    if (userJwt) {
+      headers['x-user-jwt'] = userJwt;
+    }
+  }
 
   if (accessCode) {
     headers['x-access-code'] = accessCode;

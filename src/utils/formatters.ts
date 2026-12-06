@@ -1,6 +1,7 @@
+import type { Booking, CheckInStatus, MealPreference, PaymentStatus } from '../types/booking';
+
 /**
  * Masks an Indian 10-digit mobile number for display on tickets and scanner cards.
- * Example: "9876543210" -> "98****3210"
  */
 export function maskMobileNumber(mobile: string): string {
   const cleaned = mobile.replace(/\D/g, '');
@@ -13,9 +14,6 @@ export function maskMobileNumber(mobile: string): string {
   return `${firstTwo}${maskedMiddle}${lastFour}`;
 }
 
-/**
- * Formats an amount in INR using Indian numbering conventions.
- */
 export function formatINR(amount: number): string {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
@@ -24,9 +22,6 @@ export function formatINR(amount: number): string {
   }).format(Number.isFinite(amount) ? amount : 0);
 }
 
-/**
- * Formats an ISO timestamp into a concise, readable local date-time string.
- */
 export function formatDateTime(isoString: string | null | undefined): string {
   if (!isoString) {
     return '—';
@@ -43,4 +38,100 @@ export function formatDateTime(isoString: string | null | undefined): string {
     minute: '2-digit',
     hour12: true,
   }).format(date);
+}
+
+export function getBookingCheckInStatus(
+  booking: Pick<Booking, 'admitted_tickets' | 'total_tickets'>
+): CheckInStatus {
+  if (booking.admitted_tickets <= 0) {
+    return 'Not Checked In';
+  }
+  if (booking.admitted_tickets < booking.total_tickets) {
+    return 'Partially Checked In';
+  }
+  return 'Fully Checked In';
+}
+
+export function calculateEntryProgress(checkedInGuests: number, totalBookedGuests: number): number {
+  if (totalBookedGuests <= 0) {
+    return 0;
+  }
+  const pct = (checkedInGuests / totalBookedGuests) * 100;
+  return Math.min(100, Math.max(0, Math.round(pct * 10) / 10));
+}
+
+export function resolveMealPreference(
+  booking: Pick<Booking, 'meal_preference' | 'comments'>
+): MealPreference | null {
+  if (booking.meal_preference) {
+    return booking.meal_preference;
+  }
+  if (booking.comments) {
+    const match = /Meal Preference:\s*(Veg & Non-Veg|Non-Veg|Veg)/i.exec(booking.comments);
+    if (match) {
+      const val = match[1].toLowerCase();
+      if (val === 'veg & non-veg') return 'Veg & Non-Veg';
+      if (val === 'non-veg') return 'Non-Veg';
+      if (val === 'veg') return 'Veg';
+    }
+  }
+  return null;
+}
+
+export function getPaymentFinancials(
+  booking: Pick<
+    Booking,
+    'total_amount' | 'discount_amount' | 'amount_received' | 'refunded_amount' | 'payment_status'
+  >
+): {
+  totalValue: number | null;
+  discount: number;
+  finalPayable: number | null;
+  received: number;
+  remainingBalance: number | null;
+  refunded: number;
+  hasOutstandingBalance: boolean;
+} {
+  const discount = Number(booking.discount_amount) || 0;
+  const received = Number(booking.amount_received) || 0;
+  const refunded = Number(booking.refunded_amount) || 0;
+  const totalValue =
+    booking.total_amount !== null && booking.total_amount !== undefined
+      ? Number(booking.total_amount)
+      : null;
+  const finalPayable = totalValue !== null ? Math.max(0, totalValue - discount) : null;
+  const remainingBalance =
+    finalPayable !== null ? Math.max(0, finalPayable - received) : null;
+
+  const unpaidStatus =
+    booking.payment_status === 'Unpaid' ||
+    booking.payment_status === 'Pending' ||
+    booking.payment_status === 'Partial' ||
+    booking.payment_status === 'Partially Paid';
+
+  const hasOutstandingBalance =
+    remainingBalance !== null ? remainingBalance > 0 : unpaidStatus;
+
+  return {
+    totalValue,
+    discount,
+    finalPayable,
+    received,
+    remainingBalance,
+    refunded,
+    hasOutstandingBalance,
+  };
+}
+
+export function normalizePaymentStatusLabel(status: PaymentStatus): string {
+  switch (status) {
+    case 'Paid':
+      return 'Fully Paid';
+    case 'Partial':
+      return 'Partially Paid';
+    case 'Pending':
+      return 'Unpaid';
+    default:
+      return status;
+  }
 }

@@ -42,7 +42,7 @@ const INITIAL_FORM = {
   discount_reason: '',
   payment_method: 'Cash' as PaymentMethod,
   transaction_ref: '',
-  payment_status: 'Fully Paid' as PaymentStatus,
+  payment_status: 'Paid' as PaymentStatus,
   booking_status: 'Confirmed' as BookingStatus,
   meal_preference: '' as '' | MealPreference,
   comments: '',
@@ -329,10 +329,9 @@ export function BookingForm({
               onChange={(e) => setPaymentStatus(e.target.value as PaymentStatus)}
               className="cmp-input"
             >
-              <option value="Fully Paid">Fully Paid</option>
-              <option value="Partially Paid">Partially Paid</option>
-              <option value="Unpaid">Unpaid</option>
-              <option value="Discounted">Discounted</option>
+              <option value="Paid">Paid (Fully Paid)</option>
+              <option value="Partial">Partial (Partially Paid)</option>
+              <option value="Pending">Pending (Unpaid / Pay at Gate)</option>
             </select>
           </div>
         </div>

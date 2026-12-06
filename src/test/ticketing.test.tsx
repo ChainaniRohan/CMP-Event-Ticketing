@@ -30,6 +30,8 @@ import { dashboardService } from '../services/dashboardService';
 import { demoRepository } from '../services/demoRepository';
 import { entryService } from '../services/entryService';
 import { qrService } from '../services/qrService';
+import type { PaymentStatus } from '../types/booking';
+import { validateBookingInput } from '../utils/validation';
 
 const RANDOM_BOOKING_ID_REGEX =
   /^CMP-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/;
@@ -46,7 +48,7 @@ describe('Hotel CM Park Event Management – Production Readiness QA Suite', () 
         total_tickets: 2,
         amount_received: 4000,
         total_amount: 4000,
-        payment_status: 'Fully Paid',
+        payment_status: 'Paid',
       });
 
       expect(booking.booking_id).toMatch(RANDOM_BOOKING_ID_REGEX);
@@ -77,7 +79,7 @@ describe('Hotel CM Park Event Management – Production Readiness QA Suite', () 
       amount_received: 6000,
       payment_method: 'UPI',
       transaction_ref: 'UPI-INIT-01',
-      payment_status: 'Partially Paid',
+      payment_status: 'Partial',
     });
 
     expect(booking.amount_received).toBe(6000);
@@ -178,7 +180,7 @@ describe('Hotel CM Park Event Management – Production Readiness QA Suite', () 
       total_tickets: 4,
       total_amount: 8000,
       amount_received: 8000,
-      payment_status: 'Fully Paid',
+      payment_status: 'Paid',
     });
 
     await entryService.redeemTicket(booking.qr_token, 4);
@@ -249,7 +251,7 @@ describe('Hotel CM Park Event Management – Production Readiness QA Suite', () 
       total_tickets: 5,
       total_amount: 10000,
       amount_received: 5000,
-      payment_status: 'Partially Paid',
+      payment_status: 'Partial',
       meal_preference: 'Veg',
       event_id: eventA.id,
     });
@@ -259,7 +261,7 @@ describe('Hotel CM Park Event Management – Production Readiness QA Suite', () 
       total_tickets: 3,
       total_amount: 6000,
       amount_received: 6000,
-      payment_status: 'Fully Paid',
+      payment_status: 'Paid',
       meal_preference: 'Non-Veg',
       event_id: eventA.id,
     });
@@ -269,7 +271,7 @@ describe('Hotel CM Park Event Management – Production Readiness QA Suite', () 
       total_tickets: 2,
       total_amount: 4000,
       amount_received: 0,
-      payment_status: 'Unpaid',
+      payment_status: 'Pending',
       event_id: eventA.id,
     });
 
@@ -345,6 +347,15 @@ describe('Hotel CM Park Event Management – Production Readiness QA Suite', () 
       </MemoryRouter>
     );
 
+    // Verify BookingForm defaults to Paid and offers strictly Paid, Partial, Pending
+    const paymentSelect = screen.getByLabelText(/Payment Status/i) as HTMLSelectElement;
+    expect(paymentSelect.value).toBe('Paid');
+    expect(Array.from(paymentSelect.options).map((o) => o.value)).toEqual([
+      'Paid',
+      'Partial',
+      'Pending',
+    ]);
+
     fireEvent.change(screen.getByLabelText(/Customer Name/i), {
       target: { value: 'Neha Malhotra' },
     });
@@ -379,5 +390,83 @@ describe('Hotel CM Park Event Management – Production Readiness QA Suite', () 
 
     fireEvent.click(screen.getByRole('button', { name: /Download High-Quality JPG/i }));
     await waitFor(() => expect(jpgSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it('21: supports Paid, Partial, Pending on booking creation, records payment ledger entries, and rejects invalid payment statuses', async () => {
+    // 1. All three canonical booking creation statuses succeed & wire initial payments into payment_transactions
+    const paidBooking = await bookingService.createBooking({
+      customer_name: 'Paid Guest',
+      mobile: '9876500001',
+      total_tickets: 2,
+      total_amount: 4000,
+      amount_received: 4000,
+      payment_method: 'UPI',
+      payment_status: 'Paid',
+    });
+    const paidCheck = await entryService.verifyTicket(paidBooking.qr_token);
+    expect(paidCheck.payment_transactions).toHaveLength(1);
+    expect(paidCheck.payment_transactions?.[0].transaction_type).toBe('payment');
+    expect(paidCheck.payment_transactions?.[0].amount).toBe(4000);
+    expect(paidCheck.remaining_balance).toBe(0);
+
+    const partialBooking = await bookingService.createBooking({
+      customer_name: 'Partial Guest',
+      mobile: '9876500002',
+      total_tickets: 2,
+      total_amount: 4000,
+      amount_received: 1500,
+      payment_method: 'Cash',
+      payment_status: 'Partial',
+    });
+    const partialCheck = await entryService.verifyTicket(partialBooking.qr_token);
+    expect(partialCheck.payment_transactions).toHaveLength(1);
+    expect(partialCheck.payment_transactions?.[0].amount).toBe(1500);
+    expect(partialCheck.remaining_balance).toBe(2500);
+
+    const pendingBooking = await bookingService.createBooking({
+      customer_name: 'Pending Guest',
+      mobile: '9876500003',
+      total_tickets: 2,
+      total_amount: 4000,
+      amount_received: 0,
+      payment_status: 'Pending',
+    });
+    const pendingCheck = await entryService.verifyTicket(pendingBooking.qr_token);
+    expect(pendingCheck.payment_transactions).toHaveLength(0);
+    expect(pendingCheck.remaining_balance).toBe(4000);
+
+    // 2. Subsequent collection on Pending booking transitions through ledger
+    const settled = await bookingService.settlePayment({
+      booking_id: pendingBooking.booking_id,
+      transaction_type: 'payment',
+      amount: 4000,
+      payment_method: 'Card',
+      transaction_ref: 'POS-881',
+      idempotency_key: 'pending-to-paid-881',
+    });
+    expect(settled.booking.amount_received).toBe(4000);
+    expect(settled.booking.payment_status).toBe('Fully Paid');
+
+    // 3. Reject invalid payment statuses consistently across validation & service
+    for (const invalidStatus of ['Fully Paid', 'Partially Paid', 'Unpaid', 'Refunded', 'Bogus', '']) {
+      const errs = validateBookingInput({
+        customer_name: 'Invalid Status Guest',
+        mobile: '9876500004',
+        total_tickets: 1,
+        amount_received: 0,
+        payment_status: invalidStatus as PaymentStatus,
+      });
+      expect(errs.payment_status).toBe('Payment status must be Paid, Partial, or Pending.');
+
+      await expect(
+        bookingService.createBooking({
+          customer_name: 'Invalid Status Guest',
+          mobile: '9876500004',
+          total_tickets: 1,
+          amount_received: 0,
+          payment_status: invalidStatus as PaymentStatus,
+        })
+      ).rejects.toThrow('Payment status must be Paid, Partial, or Pending.');
+    }
   });
 });

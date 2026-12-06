@@ -3,9 +3,7 @@ import { authorizeStaffRequest } from '../_shared/accessControl.ts';
 import { getSupabaseAdmin } from '../_shared/supabaseAdmin.ts';
 
 const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
-const VALID_PAYMENT_STATUSES = new Set([
-  'Paid', 'Partial', 'Pending', 'Unpaid', 'Partially Paid', 'Fully Paid', 'Discounted', 'Refunded',
-]);
+const VALID_PAYMENT_STATUSES = new Set(['Paid', 'Partial', 'Pending']);
 const VALID_BOOKING_STATUSES = new Set(['Confirmed', 'Pending', 'Cancelled']);
 const VALID_MEAL_PREFERENCES = new Set(['Veg', 'Non-Veg', 'Veg & Non-Veg']);
 
@@ -37,7 +35,7 @@ Deno.serve(async (req: Request) => {
       body?.total_amount !== undefined && body?.total_amount !== null && body?.total_amount !== ''
         ? Number(body.total_amount)
         : null;
-    const paymentStatus = typeof body?.payment_status === 'string' ? body.payment_status.trim() : 'Unpaid';
+    const paymentStatus = typeof body?.payment_status === 'string' ? body.payment_status.trim() : 'Pending';
     const bookingStatus = typeof body?.booking_status === 'string' ? body.booking_status.trim() : 'Confirmed';
     const comments = typeof body?.comments === 'string' ? body.comments.trim() : '';
     const rawMeal = typeof body?.meal_preference === 'string' ? body.meal_preference.trim() : '';
@@ -73,7 +71,7 @@ Deno.serve(async (req: Request) => {
     }
 
     if (!VALID_PAYMENT_STATUSES.has(paymentStatus)) {
-      return jsonResponse({ error: 'Invalid payment status.' }, 400);
+      return jsonResponse({ error: 'Payment status must be Paid, Partial, or Pending.' }, 400);
     }
 
     if (!VALID_BOOKING_STATUSES.has(bookingStatus)) {

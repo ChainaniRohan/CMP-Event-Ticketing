@@ -165,7 +165,7 @@ function derivePaymentStatus(
     return 'Refunded';
   }
   if (totalAmount === null || totalAmount === undefined) {
-    return requestedStatus ?? (amountReceived > 0 ? 'Fully Paid' : 'Unpaid');
+    return requestedStatus ?? (amountReceived > 0 ? 'Paid' : 'Pending');
   }
   const finalPayable = Math.max(0, totalAmount - discountAmount);
   if (finalPayable === 0 && discountAmount > 0 && amountReceived === 0) {
@@ -432,6 +432,14 @@ export const demoRepository = {
       const discountAmount = Math.max(0, Number(input.discount_amount) || 0);
       if (discountAmount > 0 && !input.discount_reason?.trim()) {
         throw new Error('A discount reason is required when applying a discount.');
+      }
+
+      if (
+        input.payment_status !== 'Paid' &&
+        input.payment_status !== 'Partial' &&
+        input.payment_status !== 'Pending'
+      ) {
+        throw new Error('Payment status must be Paid, Partial, or Pending.');
       }
 
       const bookingId = generateRandomBookingId(bookings);

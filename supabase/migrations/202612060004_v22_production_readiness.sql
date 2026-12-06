@@ -190,7 +190,7 @@ BEGIN
   END IF;
 
   IF p_total_amount IS NULL THEN
-    RETURN COALESCE(p_requested_status, CASE WHEN COALESCE(p_amount_received, 0) > 0 THEN 'Paid' ELSE 'Unpaid' END);
+    RETURN COALESCE(p_requested_status, CASE WHEN COALESCE(p_amount_received, 0) > 0 THEN 'Paid' ELSE 'Pending' END);
   END IF;
 
   v_final_payable := GREATEST(p_total_amount - COALESCE(p_discount_amount, 0), 0);
@@ -218,7 +218,7 @@ CREATE OR REPLACE FUNCTION public.create_cmp_booking(
   p_mobile TEXT,
   p_total_tickets INTEGER,
   p_amount_received NUMERIC DEFAULT 0,
-  p_payment_status TEXT DEFAULT 'Unpaid',
+  p_payment_status TEXT DEFAULT 'Pending',
   p_comments TEXT DEFAULT NULL,
   p_meal_preference TEXT DEFAULT NULL,
   p_event_id UUID DEFAULT NULL,
@@ -267,6 +267,10 @@ BEGIN
 
   IF v_received < 0 OR v_discount < 0 THEN
     RAISE EXCEPTION 'Payment and discount amounts cannot be negative';
+  END IF;
+
+  IF COALESCE(NULLIF(trim(COALESCE(p_payment_status, '')), ''), 'Pending') NOT IN ('Paid', 'Partial', 'Pending') THEN
+    RAISE EXCEPTION 'Payment status must be Paid, Partial, or Pending';
   END IF;
 
   v_booking_status := COALESCE(NULLIF(trim(COALESCE(p_booking_status, '')), ''), 'Confirmed');

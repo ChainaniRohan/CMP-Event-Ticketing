@@ -1,16 +1,7 @@
 import type { BookingValidationErrors, CreateBookingInput, PaymentStatus } from '../types/booking';
 
 const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
-const VALID_PAYMENT_STATUSES: PaymentStatus[] = [
-  'Paid',
-  'Partial',
-  'Pending',
-  'Unpaid',
-  'Partially Paid',
-  'Fully Paid',
-  'Discounted',
-  'Refunded',
-];
+const VALID_BOOKING_PAYMENT_STATUSES: PaymentStatus[] = ['Paid', 'Partial', 'Pending'];
 
 /**
  * Normalizes an Indian mobile number by stripping spaces, dashes, and optional +91/0 prefix.
@@ -60,8 +51,8 @@ export function validateBookingInput(input: CreateBookingInput): BookingValidati
     errors.amount_received = 'Amount received cannot be negative.';
   }
 
-  if (!VALID_PAYMENT_STATUSES.includes(input.payment_status)) {
-    errors.payment_status = 'Select a valid payment status.';
+  if (!VALID_BOOKING_PAYMENT_STATUSES.includes(input.payment_status)) {
+    errors.payment_status = 'Payment status must be Paid, Partial, or Pending.';
   }
 
   return errors;

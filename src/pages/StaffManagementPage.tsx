@@ -32,23 +32,30 @@ export function StaffManagementPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [formMsg, setFormMsg] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    if (!isAdmin) {
-      setIsLoading(false);
-      return;
-    }
-    setIsLoading(true);
-    setError(null);
-    try {
-      const res = await authService.listStaffAndActivity();
-      setStaff(res.staff);
-      setActivityLogs(res.activity_logs);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load staff management data.');
-    } finally {
-      setIsLoading(false);
-    }
-  }, [isAdmin]);
+  const loadData = useCallback(
+    async (silent = false) => {
+      if (!isAdmin) {
+        setIsLoading(false);
+        return;
+      }
+      if (!silent) {
+        setIsLoading(true);
+      }
+      setError(null);
+      try {
+        const res = await authService.listStaffAndActivity();
+        setStaff(res.staff);
+        setActivityLogs(res.activity_logs);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to load staff management data.');
+      } finally {
+        if (!silent) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [isAdmin]
+  );
 
   useEffect(() => {
     void loadData();
@@ -318,10 +325,10 @@ export function StaffManagementPage() {
               </ul>
             )}
           </section>
-
-          <ResetEventDataPanel onResetComplete={() => void loadData()} />
         </div>
       )}
+
+      <ResetEventDataPanel onResetComplete={() => void loadData(true)} />
     </main>
   );
 }

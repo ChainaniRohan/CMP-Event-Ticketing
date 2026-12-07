@@ -22,8 +22,10 @@ import type {
   PaymentMethod,
   PaymentStatus,
 } from '../types/booking';
-import type { PotentialCustomer } from '../types/leads';
+import type { PotentialCustomer, LeadDuplicateMatches } from '../types/leads';
+import { leadService } from '../services/leadService';
 import { normalizeIndianMobile, validateBookingInput } from '../utils/validation';
+import { ContactPickerButton } from './ContactPickerButton';
 
 interface BookingFormProps {
   events?: HotelEvent[];
@@ -77,6 +79,25 @@ export function BookingForm({
   const [selectedEventId, setSelectedEventId] = useState<string>(() => events[0]?.id ?? '');
   const [comments, setComments] = useState(INITIAL_FORM.comments);
   const [errors, setErrors] = useState<BookingValidationErrors>({});
+  const [duplicateNotice, setDuplicateNotice] = useState<LeadDuplicateMatches | null>(null);
+
+  const checkExistingCustomerForPhone = async (rawPhone: string) => {
+    const cleaned = rawPhone.replace(/[\s\-()]/g, '').trim();
+    if (cleaned.length < 8) {
+      setDuplicateNotice(null);
+      return;
+    }
+    try {
+      const matches = await leadService.checkDuplicates(rawPhone);
+      if (matches.other_leads.length > 0 || matches.existing_bookings.length > 0) {
+        setDuplicateNotice(matches);
+      } else {
+        setDuplicateNotice(null);
+      }
+    } catch {
+      // Non-blocking lookup
+    }
+  };
 
   useEffect(() => {
     if (!initialLead) return;
@@ -112,6 +133,7 @@ export function BookingForm({
     setSelectedEventId(events[0]?.id ?? '');
     setComments(INITIAL_FORM.comments);
     setErrors({});
+    setDuplicateNotice(null);
     onClearServerError();
   };
 
@@ -250,21 +272,66 @@ export function BookingForm({
             <label htmlFor="mobile-number" className="mb-1.5 block text-sm font-semibold text-charcoal">
               Mobile Number <span className="text-burgundy">*</span>
             </label>
-            <div className="relative">
-              <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
-              <input
-                id="mobile-number"
-                type="tel"
-                inputMode="numeric"
-                required
-                value={mobile}
-                onChange={(e) => {
-                  setMobile(e.target.value);
-                  if (errors.mobile) setErrors((prev) => ({ ...prev, mobile: undefined }));
-                }}
-                placeholder="10-digit Indian mobile (e.g., 9876543210)"
-                className={`cmp-input pl-10 ${errors.mobile ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-200' : ''}`}
-              />
+            <div className="space-y-2">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <div className="relative flex-1">
+                  <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+                  <input
+                    id="mobile-number"
+                    type="tel"
+                    inputMode="tel"
+                    required
+                    value={mobile}
+                    onChange={(e) => {
+                      setMobile(e.target.value);
+                      if (errors.mobile) setErrors((prev) => ({ ...prev, mobile: undefined }));
+                    }}
+                    onBlur={() => void checkExistingCustomerForPhone(mobile)}
+                    placeholder="e.g., 9876543210 or +447911123456"
+                    className={`cmp-input pl-10 ${errors.mobile ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-200' : ''}`}
+                  />
+                </div>
+                <ContactPickerButton
+                  currentName={customerName}
+                  currentPhone={mobile}
+                  testIdPrefix="booking-contact-picker"
+                  onApplyContact={({ name, phone }) => {
+                    if (name) {
+                      setCustomerName(name);
+                      if (errors.customer_name) {
+                        setErrors((prev) => ({ ...prev, customer_name: undefined }));
+                      }
+                    }
+                    setMobile(phone);
+                    if (errors.mobile) {
+                      setErrors((prev) => ({ ...prev, mobile: undefined }));
+                    }
+                    void checkExistingCustomerForPhone(phone);
+                  }}
+                />
+              </div>
+
+              {duplicateNotice &&
+                (duplicateNotice.other_leads.length > 0 ||
+                  duplicateNotice.existing_bookings.length > 0) && (
+                  <div
+                    role="status"
+                    data-testid="booking-duplicate-notice"
+                    className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+                  >
+                    <p className="font-bold">Existing customer record found for this phone:</p>
+                    {duplicateNotice.existing_bookings.slice(0, 2).map((b) => (
+                      <p key={b.booking_id}>
+                        • Booking {b.booking_id}: {b.customer_name} ({b.booking_status})
+                      </p>
+                    ))}
+                    {duplicateNotice.other_leads.slice(0, 2).map((l) => (
+                      <p key={l.id}>
+                        • Lead: {l.customer_name} ({l.lead_status})
+                      </p>
+                    ))}
+                  </div>
+                )}
             </div>
             {errors.mobile && (
               <p className="mt-1.5 text-xs font-medium text-rose-700">{errors.mobile}</p>

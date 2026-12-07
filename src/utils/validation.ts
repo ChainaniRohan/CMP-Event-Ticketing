@@ -2,27 +2,49 @@ import type { BookingValidationErrors, CreateBookingInput, PaymentStatus } from 
 import type { CreateOrUpdateLeadInput, LeadStatus } from '../types/leads';
 
 const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
+const INTERNATIONAL_E164_REGEX = /^\+[1-9]\d{7,14}$/;
 const VALID_BOOKING_PAYMENT_STATUSES: PaymentStatus[] = ['Paid', 'Partial', 'Pending'];
 
 /**
- * Normalizes an Indian mobile number by stripping spaces, dashes, and optional +91/0 prefix.
+ * Normalizes Indian mobile numbers (+91/91/0 -> 10-digit) while preserving
+ * international country codes (+44..., +1...) without stripping non-Indian prefixes.
  */
 export function normalizeIndianMobile(raw: string): string {
-  const digitsOnly = raw.replace(/[\s\-()]/g, '');
-  if (digitsOnly.startsWith('+91') && digitsOnly.length === 13) {
-    return digitsOnly.slice(3);
+  const cleaned = raw.replace(/[\s\-().]/g, '').trim();
+  if (!cleaned) return '';
+
+  const normalizedPlus =
+    cleaned.startsWith('00') && cleaned.length >= 10
+      ? `+${cleaned.slice(2)}`
+      : cleaned;
+
+  if (
+    normalizedPlus.startsWith('+91') &&
+    normalizedPlus.length === 13 &&
+    INDIAN_MOBILE_REGEX.test(normalizedPlus.slice(3))
+  ) {
+    return normalizedPlus.slice(3);
   }
-  if (digitsOnly.startsWith('91') && digitsOnly.length === 12) {
-    return digitsOnly.slice(2);
+  if (
+    normalizedPlus.startsWith('91') &&
+    normalizedPlus.length === 12 &&
+    INDIAN_MOBILE_REGEX.test(normalizedPlus.slice(2))
+  ) {
+    return normalizedPlus.slice(2);
   }
-  if (digitsOnly.startsWith('0') && digitsOnly.length === 11) {
-    return digitsOnly.slice(1);
+  if (
+    normalizedPlus.startsWith('0') &&
+    normalizedPlus.length === 11 &&
+    INDIAN_MOBILE_REGEX.test(normalizedPlus.slice(1))
+  ) {
+    return normalizedPlus.slice(1);
   }
-  return digitsOnly;
+  return normalizedPlus;
 }
 
 export function isValidIndianMobile(mobile: string): boolean {
-  return INDIAN_MOBILE_REGEX.test(normalizeIndianMobile(mobile));
+  const normalized = normalizeIndianMobile(mobile);
+  return INDIAN_MOBILE_REGEX.test(normalized) || INTERNATIONAL_E164_REGEX.test(normalized);
 }
 
 export function validateBookingInput(input: CreateBookingInput): BookingValidationErrors {
@@ -38,8 +60,12 @@ export function validateBookingInput(input: CreateBookingInput): BookingValidati
   const normalizedMobile = normalizeIndianMobile(input.mobile);
   if (!normalizedMobile) {
     errors.mobile = 'Mobile number is required.';
-  } else if (!INDIAN_MOBILE_REGEX.test(normalizedMobile)) {
-    errors.mobile = 'Enter a valid 10-digit Indian mobile number (starting with 6–9).';
+  } else if (
+    !INDIAN_MOBILE_REGEX.test(normalizedMobile) &&
+    !INTERNATIONAL_E164_REGEX.test(normalizedMobile)
+  ) {
+    errors.mobile =
+      'Enter a valid 10-digit Indian mobile number or international phone (+country code).';
   }
 
   if (!Number.isInteger(input.total_tickets) || input.total_tickets < 1) {

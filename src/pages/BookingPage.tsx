@@ -15,6 +15,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { BookingForm } from '../components/BookingForm';
 import { CheckInStatusBadge } from '../components/CheckInStatusBadge';
 import { PaymentStatusBadge } from '../components/PaymentStatusBadge';
+import { ContactPickerButton } from '../components/ContactPickerButton';
 import { StaffAccessGate } from '../components/StaffAccessGate';
 import { TicketCard } from '../components/TicketCard';
 import { useBooking } from '../hooks/useBooking';
@@ -433,18 +434,31 @@ export function BookingPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-bold uppercase text-charcoal-muted">
                     Mobile Number
                   </label>
-                  <input
-                    type="tel"
-                    required
-                    value={editMobile}
-                    onChange={(e) => setEditMobile(e.target.value)}
-                    className="cmp-input py-2.5 text-sm"
-                  />
+                  <div className="space-y-2">
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      required
+                      value={editMobile}
+                      onChange={(e) => setEditMobile(e.target.value)}
+                      className="cmp-input py-2.5 text-sm"
+                    />
+                    <ContactPickerButton
+                      compact
+                      currentName={editName}
+                      currentPhone={editMobile}
+                      testIdPrefix="edit-booking-contact-picker"
+                      onApplyContact={({ name, phone }) => {
+                        if (name) setEditName(name);
+                        setEditMobile(phone);
+                      }}
+                    />
+                  </div>
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-bold uppercase text-charcoal-muted">

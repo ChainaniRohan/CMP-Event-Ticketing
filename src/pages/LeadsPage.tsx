@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { LeadStatusBadge } from '../components/LeadStatusBadge';
+import { ContactPickerButton } from '../components/ContactPickerButton';
 import { StaffAccessGate } from '../components/StaffAccessGate';
 import { useDashboardData } from '../hooks/useDashboardData';
 import { APP_CONFIG } from '../lib/config';
@@ -948,30 +949,58 @@ export function LeadsPage() {
                   <label htmlFor="lead-mobile" className="mb-1 block text-xs font-bold uppercase text-charcoal-muted">
                     Mobile Number *
                   </label>
-                  <input
-                    id="lead-mobile"
-                    type="tel"
-                    required
-                    value={formMobile}
-                    onChange={(e) => setFormMobile(e.target.value)}
-                    onBlur={() => void handleCheckPhoneDuplicates(formMobile)}
-                    placeholder="e.g., 9876543210 or +44..."
-                    className="cmp-input py-2 text-sm"
-                  />
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        id="lead-mobile"
+                        type="tel"
+                        inputMode="tel"
+                        required
+                        value={formMobile}
+                        onChange={(e) => setFormMobile(e.target.value)}
+                        onBlur={() => void handleCheckPhoneDuplicates(formMobile)}
+                        placeholder="e.g., 9876543210 or +44..."
+                        className="cmp-input min-w-[160px] flex-1 py-2 text-sm"
+                      />
+                      <ContactPickerButton
+                        compact
+                        currentName={formName}
+                        currentPhone={formMobile}
+                        testIdPrefix="lead-contact-picker"
+                        onApplyContact={({ name, phone }) => {
+                          if (name) setFormName(name);
+                          setFormMobile(phone);
+                          void handleCheckPhoneDuplicates(phone);
+                        }}
+                      />
+                    </div>
+                  </div>
                 </div>
 
                 <div>
                   <label htmlFor="lead-alt-mobile" className="mb-1 block text-xs font-bold uppercase text-charcoal-muted">
                     Alternate Phone
                   </label>
-                  <input
-                    id="lead-alt-mobile"
-                    type="tel"
-                    value={formAltMobile}
-                    onChange={(e) => setFormAltMobile(e.target.value)}
-                    placeholder="Optional secondary number"
-                    className="cmp-input py-2 text-sm"
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      id="lead-alt-mobile"
+                      type="tel"
+                      inputMode="tel"
+                      value={formAltMobile}
+                      onChange={(e) => setFormAltMobile(e.target.value)}
+                      placeholder="Optional secondary number"
+                      className="cmp-input min-w-[160px] flex-1 py-2 text-sm"
+                    />
+                    <ContactPickerButton
+                      compact
+                      phoneOnly
+                      currentPhone={formAltMobile}
+                      testIdPrefix="lead-alt-contact-picker"
+                      onApplyContact={({ phone }) => {
+                        setFormAltMobile(phone);
+                      }}
+                    />
+                  </div>
                 </div>
 
                 <div>

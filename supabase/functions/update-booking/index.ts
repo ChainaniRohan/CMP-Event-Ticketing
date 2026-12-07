@@ -3,6 +3,7 @@ import { authorizeStaffRequest } from '../_shared/accessControl.ts';
 import { getSupabaseAdmin } from '../_shared/supabaseAdmin.ts';
 
 const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
+const INTERNATIONAL_E164_REGEX = /^\+[1-9]\d{7,14}$/;
 const VALID_PAYMENT_STATUSES = new Set([
   'Paid',
   'Partial',
@@ -39,8 +40,15 @@ Deno.serve(async (req: Request) => {
 
     const mobile =
       typeof body?.mobile === 'string' ? body.mobile.replace(/\s+/g, '').trim() : undefined;
-    if (mobile !== undefined && !INDIAN_MOBILE_REGEX.test(mobile)) {
-      return jsonResponse({ error: 'Valid 10-digit Indian mobile number is required.' }, 400);
+    if (
+      mobile !== undefined &&
+      !INDIAN_MOBILE_REGEX.test(mobile) &&
+      !INTERNATIONAL_E164_REGEX.test(mobile)
+    ) {
+      return jsonResponse(
+        { error: 'Valid 10-digit Indian mobile number or international phone (+code) is required.' },
+        400
+      );
     }
 
     const totalTickets =

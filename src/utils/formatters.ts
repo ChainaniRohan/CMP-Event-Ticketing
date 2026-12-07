@@ -4,14 +4,16 @@ import type { Booking, CheckInStatus, MealPreference, PaymentStatus } from '../t
  * Masks an Indian 10-digit mobile number for display on tickets and scanner cards.
  */
 export function maskMobileNumber(mobile: string): string {
-  const cleaned = mobile.replace(/\D/g, '');
+  const trimmed = mobile.trim();
+  const hasPlus = trimmed.startsWith('+');
+  const cleaned = trimmed.replace(/\D/g, '');
   if (cleaned.length < 6) {
     return mobile;
   }
   const firstTwo = cleaned.slice(0, 2);
   const lastFour = cleaned.slice(-4);
   const maskedMiddle = '*'.repeat(Math.max(4, cleaned.length - 6));
-  return `${firstTwo}${maskedMiddle}${lastFour}`;
+  return `${hasPlus ? '+' : ''}${firstTwo}${maskedMiddle}${lastFour}`;
 }
 
 export function formatINR(amount: number): string {

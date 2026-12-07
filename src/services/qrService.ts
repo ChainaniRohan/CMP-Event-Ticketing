@@ -4,6 +4,8 @@ import rooftopPartyHeroUrl from '../assets/rooftop-party-hero.jpg';
 import { EVENT_CONFIG } from '../lib/config';
 import type { Booking, HotelEvent } from '../types/booking';
 import {
+  formatINR,
+  getPaymentFinancials,
   maskMobileNumber,
   normalizePaymentStatusLabel,
   resolveMealPreference,
@@ -326,9 +328,10 @@ export const qrService = {
   },
 
   /**
-   * Renders a rooftop-party-inspired 2027 VIP pass (blue stage lighting, warm festoon
-   * string lights, illuminated dance floor accents, deep burgundy & gold branding)
-   * with an unblemished pure-white QR sanctuary. Exports PNG or JPG ONLY (no PDF).
+   * Renders a standalone high-resolution 2x pass matching the exact `max-w-xl` (576px)
+   * TicketCard preview proportions (1152px wide, zero outer page margin, dynamic exact
+   * content height) with sharp white QR sanctuary, full guest/pricing details, and
+   * bilingual English + Hindi one-time-entry warning. Exports PNG or JPG cleanly.
    */
   async renderTicketCanvasDataURL(
     booking: Booking,
@@ -341,11 +344,14 @@ export const qrService = {
       await document.fonts.ready.catch(() => {});
     }
 
-    const width = 1080;
-    const height = 1960;
+    const width = 1152; // Exact 2x Retina scale of TicketCard preview (max-w-xl = 576px)
+    const cardX = 0;
+    const cardY = 0;
+    const cardW = width;
+
     const canvas = document.createElement('canvas');
     canvas.width = width;
-    canvas.height = height;
+    canvas.height = 2400; // temporary measurement height
 
     const ctx = canvas.getContext('2d');
     if (!ctx) {
@@ -360,40 +366,8 @@ export const qrService = {
         : eventDetails.event_timing || EVENT_CONFIG.eventTiming;
     const venue = eventDetails.venue || EVENT_CONFIG.venue;
     const mealPreference = resolveMealPreference(booking);
-
-    // Rooftop Night Sky & Burgundy Backdrop
-    const bgGrad = ctx.createLinearGradient(0, 0, width, height);
-    bgGrad.addColorStop(0, '#070B1A');
-    bgGrad.addColorStop(0.28, '#1B1130');
-    bgGrad.addColorStop(0.55, '#59172D');
-    bgGrad.addColorStop(0.84, '#180B19');
-    bgGrad.addColorStop(1, '#070914');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, width, height);
-
-    const cardX = 44;
-    const cardY = 44;
-    const cardW = width - 88;
-    const cardH = height - 88;
-
-    ctx.save();
-    roundRectPath(ctx, cardX, cardY, cardW, cardH, 36);
-    const cardBg = ctx.createLinearGradient(cardX, cardY, cardX, cardY + cardH);
-    cardBg.addColorStop(0, 'rgba(9, 13, 30, 0.96)');
-    cardBg.addColorStop(0.35, 'rgba(58, 16, 36, 0.90)');
-    cardBg.addColorStop(0.75, 'rgba(24, 10, 22, 0.96)');
-    cardBg.addColorStop(1, 'rgba(7, 10, 22, 0.98)');
-    ctx.fillStyle = cardBg;
-    ctx.fill();
-
-    const goldBorderGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + cardH);
-    goldBorderGrad.addColorStop(0, '#F3DFAA');
-    goldBorderGrad.addColorStop(0.5, '#D6B56D');
-    goldBorderGrad.addColorStop(1, '#B8954A');
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = goldBorderGrad;
-    ctx.stroke();
-    ctx.clip();
+    const financials = getPaymentFinancials(booking);
+    const commentsText = booking.comments?.trim() || '';
 
     // Load rooftop hero photograph + official Hotel CM Park logo in parallel
     const [rooftopHeroImg, logoImg] = await Promise.all([
@@ -401,96 +375,195 @@ export const qrService = {
       loadImageSafe(hotelLogoUrl),
     ]);
 
-    // Real rooftop party photo backdrop + lighting accents (never overlaps QR sanctuary)
+    // Pre-calculate vertical layout identically scaled 2x to TicketCard preview
+    const logoMaxH = 256; // 2x of sm:h-32 (128px)
+    const hasLogo = Boolean(logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0);
+    const afterLogoY = hasLogo ? 72 + logoMaxH + 40 : 120;
+
+    ctx.font = '700 68px "Playfair Display", Georgia, serif';
+    const titleLines = wrapLeftTextLines(ctx, eventName, cardW - 120);
+    const heroTitleY = afterLogoY + 84;
+    const heroTitleBottom = heroTitleY + Math.max(0, titleLines.length - 1) * 74;
+    const metaY = heroTitleBottom + 44;
+
+    // Guest & Booking Details Inset Card geometry (mx-7 = 56px, p-6 = 48px)
+    const insetX = 56;
+    const insetW = cardW - 112;
+    const insetY = metaY + 86;
+
+    const commentMaxW = insetW - 96;
+    ctx.font = '500 24px "Plus Jakarta Sans", system-ui, sans-serif';
+    const commentLines = commentsText
+      ? wrapLeftTextLines(ctx, `Notes: ${commentsText}`, commentMaxW)
+      : [];
+    const commentBoxH = commentLines.length > 0 ? commentLines.length * 32 + 34 : 0;
+
+    let insetH = 344; // Header + 2x2 grid (Customer Name / Guests / Mobile / Amount Received)
+    if (mealPreference) insetH += 88;
+    if (commentBoxH > 0) insetH += commentBoxH + 22;
+
+    const perfY = insetY + insetH + 46;
+    const qrSize = 440; // 2x of TicketCard 220px QR display
+    const qrPad = 32; // 2x of p-4 (16px)
+    const qrBoxSize = qrSize + qrPad * 2;
+    const qrBoxY = perfY + 42;
+
+    // Bilingual English + Hindi Warning Card geometry (max-w-md = 448px -> 896px)
+    const warnW = 896;
+    const warnX = Math.round((width - warnW) / 2);
+    const warnPadX = 34;
+    const warnTextMaxW = warnW - warnPadX * 2 - 14;
+    const enLineHeight = 32;
+    const hiLineHeight = 34;
+
+    ctx.font = '500 24px "Plus Jakarta Sans", system-ui, sans-serif';
+    const enLines = wrapLeftTextLines(
+      ctx,
+      EVENT_CONFIG.oneTimeEntryNotice.englishBody,
+      warnTextMaxW
+    );
+    ctx.font = '500 25px "Noto Sans Devanagari", "Plus Jakarta Sans", "Nirmala UI", system-ui, sans-serif';
+    const hiLines = wrapLeftTextLines(
+      ctx,
+      EVENT_CONFIG.oneTimeEntryNotice.hindiBody,
+      warnTextMaxW
+    );
+
+    const warnY = qrBoxY + qrBoxSize + 38;
+    const warnH =
+      28 + // top pad
+      28 + // EN heading
+      8 +
+      enLines.length * enLineHeight +
+      20 + // divider
+      30 + // HI heading
+      8 +
+      hiLines.length * hiLineHeight +
+      24; // bottom pad
+
+    // Gate instruction pill
+    ctx.font = '600 25px "Plus Jakarta Sans", system-ui, sans-serif';
+    const instrLines = wrapLeftTextLines(ctx, EVENT_CONFIG.gateInstruction, warnW - 64);
+    const instrBoxY = warnY + warnH + 30;
+    const instrBoxH = instrLines.length * 36 + 38;
+
+    // Footer right beneath QR sanctuary matching TicketCard preview proportions
+    const footerTopY = instrBoxY + instrBoxH + 46;
+    const footerH = 112;
+    const totalHeight = footerTopY + footerH;
+    const cardH = totalHeight;
+
+    // Resize canvas cleanly to exact standalone ticket aspect ratio
+    canvas.height = totalHeight;
+
+    // Fill outer background (transparent outside rounded corner on PNG; dark corner bleed on JPG)
+    if (format === 'image/jpeg') {
+      ctx.fillStyle = '#070914';
+      ctx.fillRect(0, 0, width, totalHeight);
+    } else {
+      ctx.clearRect(0, 0, width, totalHeight);
+    }
+
+    ctx.save();
+    roundRectPath(ctx, cardX, cardY, cardW, cardH, 60);
+    const cardBg = ctx.createLinearGradient(0, 0, 0, cardH);
+    cardBg.addColorStop(0, '#070B1A');
+    cardBg.addColorStop(0.45, '#59172D');
+    cardBg.addColorStop(1, '#070914');
+    ctx.fillStyle = cardBg;
+    ctx.fill();
+    ctx.clip();
+
+    // Rooftop photo backdrop + blue beams + string lights matching preview
     drawRooftopPartyPhotoBackdrop(ctx, rooftopHeroImg, cardX, cardY, cardW, cardH);
     drawRooftopPartyAtmosphere(ctx, cardX, cardY, cardW, cardH);
 
-    // Inner filigree border
-    roundRectPath(ctx, cardX + 16, cardY + 16, cardW - 32, cardH - 32, 26);
-    ctx.lineWidth = 1.2;
+    // Outer champagne border + inner filigree border
+    roundRectPath(ctx, 2, 2, cardW - 4, cardH - 4, 58);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#D6B56D';
+    ctx.stroke();
+
+    roundRectPath(ctx, 24, 24, cardW - 48, cardH - 48, 44);
+    ctx.lineWidth = 1.8;
     ctx.strokeStyle = 'rgba(214, 181, 109, 0.45)';
     ctx.stroke();
 
-    // Official Hotel CM Park Logo (Natural proportions preserved)
-    let afterLogoY = cardY + 130;
-    if (logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
-      const maxLogoH = 205;
+    // Official Hotel CM Park Logo (2x natural proportions)
+    if (hasLogo && logoImg) {
       const ratio = logoImg.naturalWidth / logoImg.naturalHeight;
-      const drawH = maxLogoH;
+      const drawH = logoMaxH;
       const drawW = Math.round(drawH * ratio);
       const drawX = Math.round(width / 2 - drawW / 2);
-      const drawY = cardY + 58;
+      const drawY = 72;
 
-      roundRectPath(ctx, drawX - 12, drawY - 8, drawW + 24, drawH + 16, 20);
+      roundRectPath(ctx, drawX - 24, drawY - 14, drawW + 48, drawH + 28, 32);
       ctx.fillStyle = '#030303';
       ctx.fill();
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 2;
       ctx.strokeStyle = 'rgba(214, 181, 109, 0.8)';
       ctx.stroke();
 
       ctx.drawImage(logoImg, drawX, drawY, drawW, drawH);
-      afterLogoY = drawY + drawH + 34;
     }
 
-    // Headline + Hero Event Title with electric blue/gold stage glow
+    // Headline pill + Hero Event Title
     ctx.textAlign = 'center';
-    roundRectPath(ctx, width / 2 - 220, afterLogoY - 12, 440, 38, 19);
-    ctx.fillStyle = 'rgba(37, 99, 235, 0.24)';
+    roundRectPath(ctx, width / 2 - 245, afterLogoY - 14, 490, 44, 22);
+    ctx.fillStyle = 'rgba(7, 11, 26, 0.78)';
     ctx.fill();
-    ctx.lineWidth = 1.2;
-    ctx.strokeStyle = '#D6B56D';
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(214, 181, 109, 0.8)';
     ctx.stroke();
 
     ctx.fillStyle = '#FEF3C7';
-    ctx.font = '700 17px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText('YOUR EXCLUSIVE PARTY PASS', width / 2, afterLogoY + 13);
+    ctx.font = '700 20px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText('YOUR EXCLUSIVE PARTY PASS', width / 2, afterLogoY + 15);
 
-    const heroTitleY = afterLogoY + 84;
     ctx.save();
-    ctx.shadowColor = 'rgba(59, 130, 246, 0.72)';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = 24;
     ctx.fillStyle = '#FAF8F4';
-    ctx.font = '700 56px "Playfair Display", Georgia, serif';
-    wrapCenteredText(ctx, eventName, width / 2, heroTitleY, cardW - 100, 62);
+    ctx.font = '700 68px "Playfair Display", Georgia, serif';
+    wrapCenteredText(ctx, eventName, width / 2, heroTitleY, cardW - 120, 74);
     ctx.restore();
 
-    const metaY = heroTitleY + 44;
-    ctx.strokeStyle = 'rgba(214, 181, 109, 0.7)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(214, 181, 109, 0.75)';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(width / 2 - 210, metaY - 16);
-    ctx.lineTo(width / 2 + 210, metaY - 16);
+    ctx.moveTo(width / 2 - 190, metaY - 14);
+    ctx.lineTo(width / 2 + 190, metaY - 14);
     ctx.stroke();
 
-    ctx.fillStyle = '#FDE68A';
-    ctx.font = '700 24px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(`${eventDate}  •  ${eventTime}`, width / 2, metaY + 18);
+    // Event Date / Time / Venue pill
+    const metaPillW = cardW - 128;
+    roundRectPath(ctx, (width - metaPillW) / 2, metaY + 2, metaPillW, 56, 28);
+    ctx.fillStyle = 'rgba(7, 11, 26, 0.62)';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(214, 181, 109, 0.35)';
+    ctx.stroke();
 
-    ctx.fillStyle = 'rgba(250, 248, 244, 0.92)';
-    ctx.font = '500 21px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(venue, width / 2, metaY + 52);
+    ctx.fillStyle = '#FEF3C7';
+    ctx.font = '600 22px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(`${eventDate}  •  ${eventTime}  •  ${venue}`.slice(0, 74), width / 2, metaY + 38);
 
-    // Guest & Booking Details Card
-    const insetX = cardX + 44;
-    const insetY = metaY + 80;
-    const insetW = cardW - 88;
-    const insetH = mealPreference ? 330 : 272;
-
-    roundRectPath(ctx, insetX, insetY, insetW, insetH, 24);
+    // Guest & Booking Inset Card
+    roundRectPath(ctx, insetX, insetY, insetW, insetH, 32);
     ctx.fillStyle = '#FAF8F4';
     ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = '#D6B56D';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(214, 181, 109, 0.78)';
     ctx.stroke();
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#5C5C5C';
-    ctx.font = '700 15px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText('BOOKING ID / TICKET ID', insetX + 36, insetY + 42);
+    ctx.font = '700 20px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText('BOOKING ID / TICKET ID', insetX + 48, insetY + 52);
 
     ctx.fillStyle = '#641C32';
-    ctx.font = '800 32px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(booking.booking_id, insetX + 36, insetY + 82);
+    ctx.font = '800 42px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(booking.booking_id, insetX + 48, insetY + 102);
 
     const statusLabel = normalizePaymentStatusLabel(booking.payment_status).toUpperCase();
     const isPaidStyle =
@@ -505,12 +578,12 @@ export const qrService = {
       ? { bg: '#FFFBEB', border: '#FCD34D', text: '#92400E' }
       : { bg: '#FEF2F2', border: '#FCA5A5', text: '#991B1B' };
 
-    const badgeW = 200;
-    const badgeH = 40;
-    const badgeX = insetX + insetW - 36 - badgeW;
-    const badgeY = insetY + 40;
+    const badgeW = 240;
+    const badgeH = 48;
+    const badgeX = insetX + insetW - 48 - badgeW;
+    const badgeY = insetY + 48;
 
-    roundRectPath(ctx, badgeX, badgeY, badgeW, badgeH, 20);
+    roundRectPath(ctx, badgeX, badgeY, badgeW, badgeH, 24);
     ctx.fillStyle = badge.bg;
     ctx.fill();
     ctx.lineWidth = 2;
@@ -518,218 +591,207 @@ export const qrService = {
     ctx.stroke();
 
     ctx.fillStyle = badge.text;
-    ctx.font = '700 15px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.font = '700 20px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(statusLabel, badgeX + badgeW / 2, badgeY + 26);
+    ctx.fillText(statusLabel, badgeX + badgeW / 2, badgeY + 31);
 
-    ctx.strokeStyle = '#E5DEC9';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#E7E5E4';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(insetX + 36, insetY + 106);
-    ctx.lineTo(insetX + insetW - 36, insetY + 106);
+    ctx.moveTo(insetX + 48, insetY + 132);
+    ctx.lineTo(insetX + insetW - 48, insetY + 132);
     ctx.stroke();
 
     ctx.textAlign = 'left';
-    const colRightX = insetX + insetW * 0.57;
+    const colRightX = insetX + insetW * 0.54;
 
     ctx.fillStyle = '#5C5C5C';
-    ctx.font = '700 15px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText('GUEST NAME', insetX + 36, insetY + 144);
-    ctx.fillText('NUMBER OF GUESTS', colRightX, insetY + 144);
+    ctx.font = '700 20px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText('GUEST NAME', insetX + 48, insetY + 174);
+    ctx.fillText('NUMBER OF GUESTS', colRightX, insetY + 174);
 
     ctx.fillStyle = '#202020';
-    ctx.font = '700 29px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(booking.customer_name.slice(0, 22), insetX + 36, insetY + 184);
+    ctx.font = '700 34px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(booking.customer_name.slice(0, 22), insetX + 48, insetY + 216);
 
     ctx.fillStyle = '#641C32';
-    ctx.font = '800 32px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.font = '800 36px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.fillText(
       `${booking.total_tickets} ${booking.total_tickets === 1 ? 'Guest' : 'Guests'}`,
       colRightX,
-      insetY + 184
+      insetY + 216
     );
 
     ctx.fillStyle = '#5C5C5C';
-    ctx.font = '700 15px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText('CONTACT NUMBER', insetX + 36, insetY + 222);
+    ctx.font = '700 20px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText('MOBILE NUMBER', insetX + 48, insetY + 272);
+    ctx.fillText('AMOUNT RECEIVED', colRightX, insetY + 272);
 
     ctx.fillStyle = '#202020';
-    ctx.font = '600 21px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(maskMobileNumber(booking.mobile), insetX + 36, insetY + 254);
+    ctx.font = '600 28px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(maskMobileNumber(booking.mobile), insetX + 48, insetY + 312);
 
+    const amountText =
+      financials.remainingBalance !== null && financials.remainingBalance > 0
+        ? `${formatINR(booking.amount_received)} (Bal: ${formatINR(financials.remainingBalance)})`
+        : formatINR(booking.amount_received);
+    ctx.fillText(amountText.slice(0, 26), colRightX, insetY + 312);
+
+    let extraInsetY = insetY + 344;
     if (mealPreference) {
-      ctx.fillStyle = '#5C5C5C';
-      ctx.font = '700 15px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.fillText('MEAL PREFERENCE', colRightX, insetY + 222);
+      roundRectPath(ctx, insetX + 48, extraInsetY, insetW - 96, 68, 20);
+      ctx.fillStyle = '#FBF6EA';
+      ctx.fill();
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = 'rgba(214, 181, 109, 0.65)';
+      ctx.stroke();
+
+      ctx.fillStyle = '#404040';
+      ctx.font = '700 20px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillText('VEG / NON-VEG PREFERENCE', insetX + 72, extraInsetY + 42);
 
       const mealColor =
         mealPreference === 'Veg'
-          ? { bg: '#ECFDF5', border: '#6EE7B7', text: '#065F46' }
+          ? { bg: '#D1FAE5', text: '#065F46' }
           : mealPreference === 'Non-Veg'
-          ? { bg: '#FEF2F2', border: '#FCA5A5', text: '#991B1B' }
-          : { bg: '#FBF6EA', border: '#D6B56D', text: '#641C32' };
+          ? { bg: '#FFE4E6', text: '#9F1239' }
+          : { bg: '#641C32', text: '#D6B56D' };
 
-      roundRectPath(ctx, colRightX, insetY + 234, 204, 38, 19);
+      const mealBadgeW = 210;
+      const mealBadgeX = insetX + insetW - 72 - mealBadgeW;
+      roundRectPath(ctx, mealBadgeX, extraInsetY + 14, mealBadgeW, 40, 20);
       ctx.fillStyle = mealColor.bg;
       ctx.fill();
+      ctx.fillStyle = mealColor.text;
+      ctx.textAlign = 'center';
+      ctx.font = '700 19px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillText(mealPreference.toUpperCase(), mealBadgeX + mealBadgeW / 2, extraInsetY + 41);
+      ctx.textAlign = 'left';
+
+      extraInsetY += 88;
+    }
+
+    if (commentLines.length > 0) {
+      roundRectPath(ctx, insetX + 48, extraInsetY, insetW - 96, commentBoxH, 20);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = mealColor.border;
+      ctx.strokeStyle = '#E7E5E4';
       ctx.stroke();
 
-      ctx.fillStyle = mealColor.text;
-      ctx.font = '700 16px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(mealPreference.toUpperCase(), colRightX + 102, insetY + 259);
+      ctx.fillStyle = '#404040';
+      ctx.font = '500 24px "Plus Jakarta Sans", system-ui, sans-serif';
+      let cy = extraInsetY + 38;
+      for (const cLine of commentLines) {
+        ctx.fillText(cLine, insetX + 72, cy);
+        cy += 32;
+      }
     }
 
     // Perforated Tear Line
-    const perfY = insetY + insetH + 30;
     ctx.save();
-    ctx.setLineDash([12, 10]);
-    ctx.strokeStyle = '#D6B56D';
-    ctx.lineWidth = 2.5;
+    ctx.setLineDash([16, 12]);
+    ctx.strokeStyle = 'rgba(214, 181, 109, 0.75)';
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(cardX + 32, perfY);
-    ctx.lineTo(cardX + cardW - 32, perfY);
+    ctx.moveTo(28, perfY);
+    ctx.lineTo(cardW - 28, perfY);
     ctx.stroke();
     ctx.restore();
 
-    ctx.fillStyle = '#070B1A';
-    ctx.beginPath();
-    ctx.arc(cardX, perfY, 22, 0, Math.PI * 2);
-    ctx.arc(cardX + cardW, perfY, 22, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Pure White QR Sanctuary (Zero decorative patterns behind QR)
-    const qrSize = 330;
-    const qrPad = 28;
-    const qrBoxSize = qrSize + qrPad * 2;
-    const qrBoxX = width / 2 - qrBoxSize / 2;
-    const qrBoxY = perfY + 24;
-
-    roundRectPath(ctx, qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 26);
+    // Pure White QR Sanctuary
+    const qrBoxX = Math.round(width / 2 - qrBoxSize / 2);
+    roundRectPath(ctx, qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 32);
     ctx.fillStyle = '#FFFFFF';
     ctx.fill();
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 4;
     ctx.strokeStyle = '#D6B56D';
     ctx.stroke();
 
-    const qrDataUrl = await this.generateQRDataURL(this.buildQRPayload(booking), 460);
+    const qrDataUrl = await this.generateQRDataURL(this.buildQRPayload(booking), 520);
     const qrImg = await loadImageSafe(qrDataUrl);
     if (qrImg) {
       ctx.drawImage(qrImg, qrBoxX + qrPad, qrBoxY + qrPad, qrSize, qrSize);
     }
 
     // Bilingual English + Hindi One-Time-Entry Warning Box (immediately below QR code)
-    const warnX = cardX + 44;
-    const warnW = cardW - 88;
-    const warnPadX = 28;
-    const warnTextMaxW = warnW - warnPadX * 2;
-    const enLineHeight = 26;
-    const hiLineHeight = 28;
-
-    ctx.font = '600 18px "Plus Jakarta Sans", system-ui, sans-serif';
-    const enLines = wrapLeftTextLines(
-      ctx,
-      EVENT_CONFIG.oneTimeEntryNotice.englishBody,
-      warnTextMaxW
-    );
-    ctx.font = '600 19px "Noto Sans Devanagari", "Plus Jakarta Sans", "Nirmala UI", system-ui, sans-serif';
-    const hiLines = wrapLeftTextLines(
-      ctx,
-      EVENT_CONFIG.oneTimeEntryNotice.hindiBody,
-      warnTextMaxW
-    );
-
-    const warnY = qrBoxY + qrBoxSize + 24;
-    const warnH =
-      24 + // top padding
-      22 + // EN title height
-      8 +
-      enLines.length * enLineHeight +
-      16 + // divider space
-      24 + // HI title height
-      8 +
-      hiLines.length * hiLineHeight +
-      16; // bottom padding
-
-    roundRectPath(ctx, warnX, warnY, warnW, warnH, 20);
+    roundRectPath(ctx, warnX, warnY, warnW, warnH, 28);
     ctx.fillStyle = '#FFFBEB';
     ctx.fill();
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 3;
     ctx.strokeStyle = '#F59E0B';
     ctx.stroke();
 
-    // Amber accent bar along left edge
-    roundRectPath(ctx, warnX, warnY, 8, warnH, 4);
+    roundRectPath(ctx, warnX, warnY, 10, warnH, 5);
     ctx.fillStyle = '#D97706';
     ctx.fill();
 
-    let cursorY = warnY + 36;
+    let cursorY = warnY + 46;
     ctx.textAlign = 'left';
     ctx.fillStyle = '#78350F';
-    ctx.font = '800 18px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(EVENT_CONFIG.oneTimeEntryNotice.englishTitle, warnX + warnPadX, cursorY);
+    ctx.font = '800 24px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(EVENT_CONFIG.oneTimeEntryNotice.englishTitle, warnX + warnPadX + 6, cursorY);
 
-    cursorY += 28;
+    cursorY += 34;
     ctx.fillStyle = '#1F2937';
-    ctx.font = '600 18px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.font = '500 24px "Plus Jakarta Sans", system-ui, sans-serif';
     for (const line of enLines) {
-      ctx.fillText(line, warnX + warnPadX, cursorY);
+      ctx.fillText(line, warnX + warnPadX + 6, cursorY);
       cursorY += enLineHeight;
     }
 
     const divY = cursorY - 6;
     ctx.strokeStyle = '#FCD34D';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(warnX + warnPadX, divY);
+    ctx.moveTo(warnX + warnPadX + 6, divY);
     ctx.lineTo(warnX + warnW - warnPadX, divY);
     ctx.stroke();
 
-    cursorY = divY + 28;
+    cursorY = divY + 38;
     ctx.fillStyle = '#78350F';
-    ctx.font = '800 18px "Plus Jakarta Sans", "Noto Sans Devanagari", "Nirmala UI", system-ui, sans-serif';
-    ctx.fillText(EVENT_CONFIG.oneTimeEntryNotice.hindiTitle, warnX + warnPadX, cursorY);
+    ctx.font = '800 24px "Plus Jakarta Sans", "Noto Sans Devanagari", "Nirmala UI", system-ui, sans-serif';
+    ctx.fillText(EVENT_CONFIG.oneTimeEntryNotice.hindiTitle, warnX + warnPadX + 6, cursorY);
 
-    cursorY += 28;
+    cursorY += 34;
     ctx.fillStyle = '#1F2937';
-    ctx.font = '600 19px "Noto Sans Devanagari", "Plus Jakarta Sans", "Nirmala UI", system-ui, sans-serif';
+    ctx.font = '500 25px "Noto Sans Devanagari", "Plus Jakarta Sans", "Nirmala UI", system-ui, sans-serif';
     for (const line of hiLines) {
-      ctx.fillText(line, warnX + warnPadX, cursorY);
+      ctx.fillText(line, warnX + warnPadX + 6, cursorY);
       cursorY += hiLineHeight;
     }
 
-    // Exact Gate Entry Instruction
-    const instrY = warnY + warnH + 38;
+    // Gate Instruction Pill
+    roundRectPath(ctx, warnX, instrBoxY, warnW, instrBoxH, 24);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.fill();
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = 'rgba(214, 181, 109, 0.45)';
+    ctx.stroke();
+
     ctx.textAlign = 'center';
     ctx.fillStyle = '#FAF8F4';
-    ctx.font = '600 21px "Plus Jakarta Sans", system-ui, sans-serif';
-    const lastLineY = wrapCenteredText(
-      ctx,
-      EVENT_CONFIG.gateInstruction,
-      width / 2,
-      instrY,
-      cardW - 110,
-      29
-    );
+    ctx.font = '600 25px "Plus Jakarta Sans", system-ui, sans-serif';
+    wrapCenteredText(ctx, EVENT_CONFIG.gateInstruction, width / 2, instrBoxY + 42, warnW - 64, 36);
 
     // Bottom Hotel CM Park Branding Footer
-    const footerY = Math.max(lastLineY + 50, cardY + cardH - 52);
-    ctx.strokeStyle = 'rgba(214, 181, 109, 0.38)';
-    ctx.lineWidth = 1.5;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fillRect(0, footerTopY, cardW, footerH);
+
+    ctx.strokeStyle = 'rgba(214, 181, 109, 0.35)';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(cardX + 90, footerY - 30);
-    ctx.lineTo(cardX + cardW - 90, footerY - 30);
+    ctx.moveTo(0, footerTopY);
+    ctx.lineTo(cardW, footerTopY);
     ctx.stroke();
 
     ctx.fillStyle = '#D6B56D';
-    ctx.font = '700 21px "Playfair Display", Georgia, serif';
-    ctx.fillText('HOTEL CM PARK', width / 2, footerY);
+    ctx.font = '700 28px "Playfair Display", Georgia, serif';
+    ctx.fillText(EVENT_CONFIG.hotelName.toUpperCase(), width / 2, footerTopY + 50);
 
     ctx.fillStyle = 'rgba(254, 243, 199, 0.88)';
-    ctx.font = '500 15px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(EVENT_CONFIG.hotelTagline, width / 2, footerY + 26);
+    ctx.font = '500 21px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(EVENT_CONFIG.hotelTagline, width / 2, footerTopY + 84);
 
     ctx.restore();
 

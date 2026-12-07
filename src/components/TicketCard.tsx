@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -44,6 +44,7 @@ export function TicketCard({
   onCreateAnother,
   createAnotherLabel = 'Create Another Booking',
 }: TicketCardProps) {
+  const ticketRef = useRef<HTMLElement | null>(null);
   const [downloadingFormat, setDownloadingFormat] = useState<'png' | 'jpg' | null>(null);
   const [isSharing, setIsSharing] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -122,7 +123,48 @@ export function TicketCard({
     }
   };
 
+  const syncDynamicPrintPageSize = useCallback(() => {
+    if (typeof document === 'undefined' || !ticketRef.current) return;
+    const rect = ticketRef.current.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const pageWidthMm = 120;
+    const pageHeightMm = Math.max(160, Math.ceil((rect.height / rect.width) * pageWidthMm));
+    let styleEl = document.getElementById('cmp-dynamic-print-page') as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'cmp-dynamic-print-page';
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = `
+      @page {
+        size: ${pageWidthMm}mm ${pageHeightMm}mm;
+        margin: 0;
+      }
+      @media print {
+        html, body {
+          width: ${pageWidthMm}mm !important;
+          min-height: ${pageHeightMm}mm !important;
+        }
+        .print-only-ticket {
+          width: ${pageWidthMm}mm !important;
+          max-width: ${pageWidthMm}mm !important;
+        }
+      }
+    `;
+  }, []);
+
+  useEffect(() => {
+    syncDynamicPrintPageSize();
+    if (typeof window === 'undefined') return;
+    window.addEventListener('beforeprint', syncDynamicPrintPageSize);
+    return () => {
+      window.removeEventListener('beforeprint', syncDynamicPrintPageSize);
+    };
+  }, [syncDynamicPrintPageSize]);
+
   const handlePrint = () => {
+    syncDynamicPrintPageSize();
     window.print();
   };
 
@@ -130,6 +172,7 @@ export function TicketCard({
     <div className="space-y-6">
       {/* Rooftop Party-Themed VIP Invitation Pass */}
       <article
+        ref={ticketRef}
         data-testid="digital-ticket-card"
         className="print-only-ticket relative mx-auto max-w-xl overflow-hidden rounded-[30px] border-2 border-champagne bg-gradient-to-b from-[#070B1A] via-[#59172D] to-[#070914] text-warmwhite shadow-ticket"
       >
@@ -385,7 +428,7 @@ export function TicketCard({
             ) : (
               <>
                 <Download className="h-4 w-4" />
-                <span>Download PNG (Recommended)</span>
+                <span>Download Ticket (PNG)</span>
               </>
             )}
           </button>
@@ -404,7 +447,7 @@ export function TicketCard({
             ) : (
               <>
                 <ImageIcon className="h-4 w-4" />
-                <span>Download High-Quality JPG</span>
+                <span>Download Ticket (JPG)</span>
               </>
             )}
           </button>

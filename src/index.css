@@ -37,10 +37,28 @@
   }
 }
 
-/* Clean print layout for Front Office ticket printing */
+/* Custom ticket-proportioned print layout (no forced A4 framing or margins) */
+@page {
+  size: 120mm 258mm;
+  margin: 0;
+}
+
 @media print {
+  html,
   body {
-    background: #ffffff !important;
+    width: 120mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #070914 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  main {
+    max-width: none !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
 
   .no-print {
@@ -50,9 +68,12 @@
   .print-only-ticket {
     box-shadow: none !important;
     border: 2px solid #D6B56D !important;
-    margin: 0 auto !important;
-    max-width: 520px !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    width: 120mm !important;
+    max-width: 120mm !important;
     page-break-inside: avoid;
+    break-inside: avoid;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }

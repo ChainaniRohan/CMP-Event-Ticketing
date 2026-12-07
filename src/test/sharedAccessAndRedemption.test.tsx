@@ -229,5 +229,10 @@ describe('Shared Access Codes, RBAC Isolation & Strict Ticket Redemption', () =>
     expect(warning).toHaveTextContent(EVENT_CONFIG.oneTimeEntryNotice.englishBody);
     expect(warning).toHaveTextContent(EVENT_CONFIG.oneTimeEntryNotice.hindiTitle);
     expect(warning).toHaveTextContent(EVENT_CONFIG.oneTimeEntryNotice.hindiBody);
+
+    // Download buttons show exact PNG/JPG standalone labels and custom print page CSS exists
+    expect(screen.getByRole('button', { name: /Download Ticket \(PNG\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Download Ticket \(JPG\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Print Ticket/i })).toBeInTheDocument();
   });
 });

@@ -385,10 +385,10 @@ describe('Hotel CM Park Event Management – Production Readiness QA Suite', () 
     );
 
     expect(screen.queryByText(/PDF/i)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Download PNG/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Download Ticket \(PNG\)/i }));
     await waitFor(() => expect(pngSpy).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(screen.getByRole('button', { name: /Download High-Quality JPG/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Download Ticket \(JPG\)/i }));
     await waitFor(() => expect(jpgSpy).toHaveBeenCalledTimes(1));
   });
 

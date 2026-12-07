@@ -211,8 +211,8 @@ export function TicketCard({
         />
 
         {/* Official Hotel CM Park Logo + Party Hero */}
-        <div className="relative px-6 pt-9 pb-6 text-center sm:px-8">
-          <div className="mb-4 flex justify-center">
+        <div className="relative px-6 pt-7 pb-4 text-center sm:px-8">
+          <div className="mb-3 flex justify-center">
             <div className="inline-flex items-center justify-center rounded-2xl border border-champagne/80 bg-[#030303] px-3 py-2 shadow-lg">
               <img
                 src={hotelLogoUrl}
@@ -340,14 +340,14 @@ export function TicketCard({
         </div>
 
         {/* Perforated Tear Line */}
-        <div className="relative my-6 border-t-2 border-dashed border-champagne/70">
+        <div className="relative my-5 border-t-2 border-dashed border-champagne/70">
           <span className="no-print absolute -left-3.5 -top-3.5 h-7 w-7 rounded-full bg-warmwhite" />
           <span className="no-print absolute -right-3.5 -top-3.5 h-7 w-7 rounded-full bg-warmwhite" />
         </div>
 
         {/* Dedicated Pure White QR Sanctuary (No Graphics Behind QR) */}
-        <div className="relative px-6 pb-6 text-center sm:px-8">
-          <div className="inline-block rounded-2xl border-2 border-champagne bg-white p-4 shadow-lg">
+        <div className="relative px-6 pb-5 text-center sm:px-8">
+          <div className="inline-block rounded-2xl border-2 border-champagne bg-white p-3.5 shadow-lg">
             <QRCodeDisplay
               value={qrPayload}
               size={220}

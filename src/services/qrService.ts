@@ -389,7 +389,8 @@ export const qrService = {
     // Guest & Booking Details Inset Card geometry (mx-7 = 56px, p-6 = 48px)
     const insetX = 56;
     const insetW = cardW - 112;
-    const insetY = metaY + 86;
+    const metaPillH = 96;
+    const insetY = metaY + metaPillH + 38;
 
     const commentMaxW = insetW - 96;
     ctx.font = '500 24px "Plus Jakarta Sans", system-ui, sans-serif';
@@ -398,15 +399,15 @@ export const qrService = {
       : [];
     const commentBoxH = commentLines.length > 0 ? commentLines.length * 32 + 34 : 0;
 
-    let insetH = 344; // Header + 2x2 grid (Customer Name / Guests / Mobile / Amount Received)
+    let insetH = 420; // Header + 2x2 grid (Customer Name / Guests / Mobile / Amount Received)
     if (mealPreference) insetH += 88;
     if (commentBoxH > 0) insetH += commentBoxH + 22;
 
-    const perfY = insetY + insetH + 46;
-    const qrSize = 440; // 2x of TicketCard 220px QR display
-    const qrPad = 32; // 2x of p-4 (16px)
+    const perfY = insetY + insetH + 60;
+    const qrSize = 460; // 2x sharp QR display matching TicketCard proportions
+    const qrPad = 36;
     const qrBoxSize = qrSize + qrPad * 2;
-    const qrBoxY = perfY + 42;
+    const qrBoxY = perfY + 54;
 
     // Bilingual English + Hindi Warning Card geometry (max-w-md = 448px -> 896px)
     const warnW = 896;
@@ -444,12 +445,12 @@ export const qrService = {
     // Gate instruction pill
     ctx.font = '600 25px "Plus Jakarta Sans", system-ui, sans-serif';
     const instrLines = wrapLeftTextLines(ctx, EVENT_CONFIG.gateInstruction, warnW - 64);
-    const instrBoxY = warnY + warnH + 30;
+    const instrBoxY = warnY + warnH + 34;
     const instrBoxH = instrLines.length * 36 + 38;
 
     // Footer right beneath QR sanctuary matching TicketCard preview proportions
-    const footerTopY = instrBoxY + instrBoxH + 46;
-    const footerH = 112;
+    const footerTopY = instrBoxY + instrBoxH + 52;
+    const footerH = 124;
     const totalHeight = footerTopY + footerH;
     const cardH = totalHeight;
 
@@ -535,9 +536,9 @@ export const qrService = {
     ctx.lineTo(width / 2 + 190, metaY - 14);
     ctx.stroke();
 
-    // Event Date / Time / Venue pill
-    const metaPillW = cardW - 128;
-    roundRectPath(ctx, (width - metaPillW) / 2, metaY + 2, metaPillW, 56, 28);
+    // Event Date / Time / Venue pill (2 lines matching TicketCard preview)
+    const metaPillW = cardW - 144;
+    roundRectPath(ctx, (width - metaPillW) / 2, metaY + 4, metaPillW, metaPillH, 28);
     ctx.fillStyle = 'rgba(7, 11, 26, 0.62)';
     ctx.fill();
     ctx.lineWidth = 1.5;
@@ -545,8 +546,11 @@ export const qrService = {
     ctx.stroke();
 
     ctx.fillStyle = '#FEF3C7';
-    ctx.font = '600 22px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(`${eventDate}  •  ${eventTime}  •  ${venue}`.slice(0, 74), width / 2, metaY + 38);
+    ctx.font = '600 24px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(`${eventDate}  •  ${eventTime}`, width / 2, metaY + 42);
+    ctx.fillStyle = 'rgba(254, 243, 199, 0.92)';
+    ctx.font = '500 22px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(venue, width / 2, metaY + 78);
 
     // Guest & Booking Inset Card
     roundRectPath(ctx, insetX, insetY, insetW, insetH, 32);

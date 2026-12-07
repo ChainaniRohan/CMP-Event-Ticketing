@@ -273,8 +273,8 @@ export function BookingForm({
               Mobile Number <span className="text-burgundy">*</span>
             </label>
             <div className="space-y-2">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <div className="relative flex-1">
+              <div className="flex flex-wrap items-start gap-2">
+                <div className="relative min-w-[210px] flex-1">
                   <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
                   <input
                     id="mobile-number"

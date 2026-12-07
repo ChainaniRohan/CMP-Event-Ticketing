@@ -12,10 +12,10 @@ export const EVENT_CONFIG = {
   gateInstruction:
     'Present your QR code at the Hotel CM Park gate for verification and entry. Supports partial or full group entry.',
   oneTimeEntryNotice: {
-    englishTitle: 'ENGLISH — ONE-TIME ENTRY ONLY',
+    englishTitle: 'ONE-TIME ENTRY ONLY',
     englishBody:
       'This ticket is valid for one-time entry only. Once the QR code is scanned and entry is confirmed, this ticket cannot be used again for re-entry.',
-    hindiTitle: 'HINDI — केवल एक बार प्रवेश मान्य है',
+    hindiTitle: 'केवल एक बार प्रवेश मान्य है',
     hindiBody:
       'यह टिकट केवल एक बार प्रवेश के लिए मान्य है। QR कोड स्कैन होने और प्रवेश की पुष्टि होने के बाद इस टिकट का दोबारा प्रवेश के लिए उपयोग नहीं किया जा सकेगा।',
   },

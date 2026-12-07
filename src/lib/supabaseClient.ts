@@ -35,11 +35,13 @@ export interface EdgeFunctionResponse<T> {
 const SHARED_SESSION_STORAGE_KEY = 'cmp_staff_shared_session_v1';
 
 function readStoredStaffSessionToken(): string | null {
-  if (typeof window === 'undefined' || !window.sessionStorage) return null;
+  if (typeof window === 'undefined') return null;
   try {
-    const raw = window.sessionStorage.getItem(SHARED_SESSION_STORAGE_KEY);
+    const raw =
+      window.localStorage?.getItem(SHARED_SESSION_STORAGE_KEY) ||
+      window.sessionStorage?.getItem(SHARED_SESSION_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { token?: string; expiresAt?: string };
+    const parsed = JSON.parse(raw) as { token?: string; expiresAt?: string | null };
     if (!parsed?.token) return null;
     if (parsed.expiresAt && new Date(parsed.expiresAt).getTime() <= Date.now()) {
       return null;

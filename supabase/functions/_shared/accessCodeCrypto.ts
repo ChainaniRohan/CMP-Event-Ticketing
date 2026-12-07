@@ -8,6 +8,7 @@ export interface SharedAccessCodeRecord {
   code_hash: string;
   code_version: number;
   is_enabled: boolean;
+  code_expires_at: string | null;
   updated_at: string;
   updated_by: string | null;
   updated_by_name: string | null;

@@ -190,18 +190,18 @@ export async function authorizeStaffRequest(
     };
   }
 
-  if (new Date(session.expires_at).getTime() <= Date.now()) {
+  if (session.expires_at && new Date(session.expires_at).getTime() <= Date.now()) {
     return {
       ok: false,
       status: 401,
       code: 'SESSION_EXPIRED',
-      message: 'Your shift session has expired. Please re-enter the shared access code.',
+      message: 'Your shared access session has expired. Please re-enter the shared access code.',
     };
   }
 
   const { data: codeRow } = await supabase
     .from('shared_access_codes')
-    .select('code_version, is_enabled')
+    .select('code_version, is_enabled, code_expires_at')
     .eq('role', session.role)
     .maybeSingle();
 
@@ -211,6 +211,15 @@ export async function authorizeStaffRequest(
       status: 401,
       code: 'SESSION_REVOKED',
       message: 'The shared access code was rotated or disabled by Admin. Please sign in again.',
+    };
+  }
+
+  if (codeRow.code_expires_at && new Date(codeRow.code_expires_at).getTime() <= Date.now()) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'ACCESS_CODE_EXPIRED',
+      message: 'This shared access code has expired. Ask Owner Admin to extend or remove expiry.',
     };
   }
 

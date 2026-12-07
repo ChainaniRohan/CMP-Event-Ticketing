@@ -78,16 +78,18 @@ export const ROLE_PERMISSIONS = {
 
 export const authService = {
   getStoredAccessCode(role: StaffRole): string | null {
-    if (typeof window === 'undefined' || !window.sessionStorage) {
+    if (typeof window === 'undefined') {
       return null;
     }
     try {
-      const raw = window.sessionStorage.getItem('cmp_staff_shared_session_v1');
+      const raw =
+        window.localStorage?.getItem('cmp_staff_shared_session_v1') ||
+        window.sessionStorage?.getItem('cmp_staff_shared_session_v1');
       if (!raw) return null;
       const parsed = JSON.parse(raw) as {
         token?: string;
         role?: StaffRole;
-        expiresAt?: string;
+        expiresAt?: string | null;
       };
       if (!parsed?.token || parsed.role !== role) return null;
       if (parsed.expiresAt && new Date(parsed.expiresAt).getTime() <= Date.now()) {
@@ -118,14 +120,16 @@ export const authService = {
       };
     }
 
-    if (typeof window !== 'undefined' && window.sessionStorage) {
+    if (typeof window !== 'undefined') {
       try {
-        const raw = window.sessionStorage.getItem('cmp_staff_shared_session_v1');
+        const raw =
+          window.localStorage?.getItem('cmp_staff_shared_session_v1') ||
+          window.sessionStorage?.getItem('cmp_staff_shared_session_v1');
         if (raw) {
           const parsed = JSON.parse(raw) as {
             token?: string;
             role?: StaffRole;
-            expiresAt?: string;
+            expiresAt?: string | null;
             actor?: AuthenticatedStaffActor;
           };
           const valid =
@@ -231,29 +235,33 @@ export const authService = {
   },
 
   clearAccessCode(role: StaffRole): void {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.removeItem(getStorageKey(role));
-      try {
-        const raw = window.sessionStorage.getItem('cmp_staff_shared_session_v1');
-        if (raw) {
-          const parsed = JSON.parse(raw) as { role?: StaffRole };
-          if (parsed?.role === role) {
-            window.sessionStorage.removeItem('cmp_staff_shared_session_v1');
-            const cached = getCachedActor();
-            if (cached?.authType === 'access_code') {
-              setCachedActor(null);
+    if (typeof window !== 'undefined') {
+      window.sessionStorage?.removeItem(getStorageKey(role));
+      for (const storage of [window.localStorage, window.sessionStorage]) {
+        if (!storage) continue;
+        try {
+          const raw = storage.getItem('cmp_staff_shared_session_v1');
+          if (raw) {
+            const parsed = JSON.parse(raw) as { role?: StaffRole };
+            if (parsed?.role === role) {
+              storage.removeItem('cmp_staff_shared_session_v1');
+              const cached = getCachedActor();
+              if (cached?.authType === 'access_code') {
+                setCachedActor(null);
+              }
             }
           }
+        } catch {
+          storage.removeItem('cmp_staff_shared_session_v1');
         }
-      } catch {
-        window.sessionStorage.removeItem('cmp_staff_shared_session_v1');
       }
     }
   },
 
   clearAllAccessCodes(): void {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.removeItem('cmp_staff_shared_session_v1');
+    if (typeof window !== 'undefined') {
+      window.localStorage?.removeItem('cmp_staff_shared_session_v1');
+      window.sessionStorage?.removeItem('cmp_staff_shared_session_v1');
     }
     this.clearAccessCode('front_office');
     this.clearAccessCode('gate_scanner');
@@ -380,7 +388,7 @@ export const authService = {
       role?: StaffRole;
       app_role?: AppUserRole;
       session_token?: string;
-      expires_at?: string;
+      expires_at?: string | null;
       actor?: AuthenticatedStaffActor;
       message?: string;
       code?: string;
@@ -403,20 +411,18 @@ export const authService = {
       role: resolvedRole,
     };
 
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.setItem(
-        'cmp_staff_shared_session_v1',
-        JSON.stringify({
-          token: res.data.session_token,
-          role,
-          appRole: resolvedRole,
-          expiresAt:
-            res.data.expires_at ?? new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
-          actor,
-        })
-      );
-      window.sessionStorage.removeItem(getStorageKey('front_office'));
-      window.sessionStorage.removeItem(getStorageKey('gate_scanner'));
+    if (typeof window !== 'undefined') {
+      const payload = JSON.stringify({
+        token: res.data.session_token,
+        role,
+        appRole: resolvedRole,
+        expiresAt: res.data.expires_at ?? null,
+        actor,
+      });
+      window.localStorage?.setItem('cmp_staff_shared_session_v1', payload);
+      window.sessionStorage?.removeItem('cmp_staff_shared_session_v1');
+      window.sessionStorage?.removeItem(getStorageKey('front_office'));
+      window.sessionStorage?.removeItem(getStorageKey('gate_scanner'));
       setCachedActor(actor);
     }
   },
@@ -536,6 +542,7 @@ export const authService = {
       is_configured: boolean;
       is_enabled: boolean;
       code_version: number;
+      expires_at: string | null;
       updated_at: string | null;
       updated_by_name: string | null;
       active_sessions: number;
@@ -550,6 +557,7 @@ export const authService = {
           is_configured: true,
           is_enabled: true,
           code_version: 1,
+          expires_at: null,
           updated_at: null,
           updated_by_name: 'Demo Mode',
           active_sessions: 0,
@@ -561,6 +569,7 @@ export const authService = {
           is_configured: true,
           is_enabled: true,
           code_version: 1,
+          expires_at: null,
           updated_at: null,
           updated_by_name: 'Demo Mode',
           active_sessions: 0,
@@ -576,6 +585,7 @@ export const authService = {
         is_configured: boolean;
         is_enabled: boolean;
         code_version: number;
+        expires_at: string | null;
         updated_at: string | null;
         updated_by_name: string | null;
         active_sessions: number;
@@ -592,21 +602,24 @@ export const authService = {
 
   async rotateSharedAccessCode(
     role: StaffRole,
-    newCode: string
-  ): Promise<{ code_version: number; revoked_sessions: number }> {
+    newCode: string,
+    expiresAt: string | null = null
+  ): Promise<{ code_version: number; revoked_sessions: number; expires_at: string | null }> {
     if (!APP_CONFIG.isSupabaseConfigured) {
-      return { code_version: 1, revoked_sessions: 0 };
+      return { code_version: 1, revoked_sessions: 0, expires_at: expiresAt };
     }
 
     const res = await invokeEdgeFunction<{
       rotated?: boolean;
       code_version?: number;
       revoked_sessions?: number;
+      expires_at?: string | null;
       error?: string;
     }>('admin-staff', {
       action: 'rotate_access_code',
       role,
       new_code: newCode.trim(),
+      expires_at: expiresAt,
     });
 
     if (!res.ok || !res.data?.rotated) {
@@ -616,7 +629,33 @@ export const authService = {
     return {
       code_version: res.data.code_version ?? 1,
       revoked_sessions: res.data.revoked_sessions ?? 0,
+      expires_at: res.data.expires_at ?? null,
     };
+  },
+
+  async setSharedAccessCodeExpiry(
+    role: StaffRole,
+    expiresAt: string | null
+  ): Promise<{ expires_at: string | null }> {
+    if (!APP_CONFIG.isSupabaseConfigured) {
+      return { expires_at: expiresAt };
+    }
+
+    const res = await invokeEdgeFunction<{
+      updated?: boolean;
+      expires_at?: string | null;
+      error?: string;
+    }>('admin-staff', {
+      action: 'set_access_code_expiry',
+      role,
+      expires_at: expiresAt,
+    });
+
+    if (!res.ok || !res.data?.updated) {
+      throw new Error(res.data?.error || 'Failed to update shared access code expiry.');
+    }
+
+    return { expires_at: res.data.expires_at ?? null };
   },
 
   async toggleSharedAccessCode(role: StaffRole, isEnabled: boolean): Promise<void> {

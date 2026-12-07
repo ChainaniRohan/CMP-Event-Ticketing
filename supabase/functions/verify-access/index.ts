@@ -11,7 +11,6 @@ import {
 const MAX_FAILED_ATTEMPTS = 5;
 const ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
 const LOCKOUT_DURATION_MS = 10 * 60 * 1000;
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 function resolveClientKey(req: Request, role: SharedAccessRole): string {
   const forwarded = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
@@ -65,12 +64,12 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      if (new Date(session.expires_at).getTime() <= Date.now()) {
+      if (session.expires_at && new Date(session.expires_at).getTime() <= Date.now()) {
         return jsonResponse(
           {
             valid: false,
             code: 'SESSION_EXPIRED',
-            message: 'Shift session expired. Please re-enter access code.',
+            message: 'Your shared access session has expired. Ask Owner Admin or sign in again.',
           },
           401
         );
@@ -78,7 +77,7 @@ Deno.serve(async (req: Request) => {
 
       const { data: codeRow } = await supabase
         .from('shared_access_codes')
-        .select('code_version, is_enabled')
+        .select('code_version, is_enabled, code_expires_at')
         .eq('role', session.role)
         .maybeSingle();
 
@@ -93,12 +92,23 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      if (codeRow.code_expires_at && new Date(codeRow.code_expires_at).getTime() <= Date.now()) {
+        return jsonResponse(
+          {
+            valid: false,
+            code: 'ACCESS_CODE_EXPIRED',
+            message: 'This shared access code has expired. Contact Owner Admin to renew or clear expiry.',
+          },
+          401
+        );
+      }
+
       return jsonResponse(
         {
           valid: true,
           role: session.role,
           app_role: session.app_role,
-          expires_at: session.expires_at,
+          expires_at: session.expires_at ?? codeRow.code_expires_at ?? null,
           actor: {
             authType: 'access_code',
             userId: null,
@@ -196,6 +206,18 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    if (codeRow.code_expires_at && new Date(codeRow.code_expires_at).getTime() <= nowMs) {
+      return jsonResponse(
+        {
+          valid: false,
+          code: 'ACCESS_CODE_EXPIRED',
+          message:
+            'This shared access code has expired. Ask Owner Admin to extend or remove expiry.',
+        },
+        403
+      );
+    }
+
     const matched = await verifyHashedAccessCode(
       candidate,
       codeRow.code_salt,
@@ -257,7 +279,8 @@ Deno.serve(async (req: Request) => {
 
     const rawSessionToken = generateOpaqueSessionToken(role);
     const tokenHash = await hashSessionToken(rawSessionToken);
-    const expiresAt = new Date(nowMs + SESSION_TTL_MS).toISOString();
+    // Default null = Infinite / never expires unless Owner Admin configured code_expires_at
+    const expiresAt = codeRow.code_expires_at ?? null;
     const appRole = role === 'front_office' ? 'manager' : 'gate_staff';
     const fullName = role === 'front_office' ? 'Front Office Desk' : 'Gate Scanner Desk';
 

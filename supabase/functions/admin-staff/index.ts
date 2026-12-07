@@ -296,6 +296,7 @@ Deno.serve(async (req: Request) => {
 
     if (action === 'access_codes_status') {
       const roles: SharedAccessRole[] = ['front_office', 'gate_scanner'];
+      const nowIso = new Date().toISOString();
       const statuses = await Promise.all(
         roles.map(async (role) => {
           const rec = await ensureAccessCodeRecord(supabase, role);
@@ -304,7 +305,7 @@ Deno.serve(async (req: Request) => {
             .select('id', { count: 'exact', head: true })
             .eq('role', role)
             .is('revoked_at', null)
-            .gt('expires_at', new Date().toISOString());
+            .or(`expires_at.is.null,expires_at.gt.${nowIso}`);
 
           return {
             role,
@@ -313,6 +314,7 @@ Deno.serve(async (req: Request) => {
             is_configured: Boolean(rec),
             is_enabled: rec?.is_enabled ?? false,
             code_version: rec?.code_version ?? 0,
+            expires_at: rec?.code_expires_at ?? null,
             updated_at: rec?.updated_at ?? null,
             updated_by_name: rec?.updated_by_name ?? null,
             active_sessions: count ?? 0,
@@ -326,6 +328,15 @@ Deno.serve(async (req: Request) => {
     if (action === 'rotate_access_code') {
       const role = body?.role as SharedAccessRole;
       const newCode = typeof body?.new_code === 'string' ? body.new_code.trim() : '';
+      const rawExpiresAt = typeof body?.expires_at === 'string' ? body.expires_at.trim() : '';
+      let parsedExpiresAt: string | null = null;
+      if (rawExpiresAt) {
+        const dt = new Date(rawExpiresAt);
+        if (Number.isNaN(dt.getTime()) || dt.getTime() <= Date.now()) {
+          return jsonResponse({ error: 'Optional expiry time must be a valid future date and time.' }, 400);
+        }
+        parsedExpiresAt = dt.toISOString();
+      }
       if (role !== 'front_office' && role !== 'gate_scanner') {
         return jsonResponse({ error: 'Invalid shared access role.' }, 400);
       }
@@ -345,6 +356,7 @@ Deno.serve(async (req: Request) => {
           code_hash: hash,
           code_version: nextVersion,
           is_enabled: true,
+          code_expires_at: parsedExpiresAt,
           updated_at: nowIso,
           updated_by: adminAuth.actor.userId,
           updated_by_name: adminAuth.actor.fullName,
@@ -372,7 +384,11 @@ Deno.serve(async (req: Request) => {
         action: 'ROTATE_ACCESS_CODE',
         target_type: 'shared_access_code',
         target_id: role,
-        details: { code_version: nextVersion, revoked_sessions: revokedRows?.length ?? 0 },
+        details: {
+          code_version: nextVersion,
+          expires_at: parsedExpiresAt,
+          revoked_sessions: revokedRows?.length ?? 0,
+        },
       });
 
       return jsonResponse(
@@ -380,10 +396,73 @@ Deno.serve(async (req: Request) => {
           rotated: true,
           role,
           code_version: nextVersion,
+          expires_at: parsedExpiresAt,
           revoked_sessions: revokedRows?.length ?? 0,
         },
         200
       );
+    }
+
+    if (action === 'set_access_code_expiry') {
+      const role = body?.role as SharedAccessRole;
+      if (role !== 'front_office' && role !== 'gate_scanner') {
+        return jsonResponse({ error: 'Invalid shared access role.' }, 400);
+      }
+
+      const existing = await ensureAccessCodeRecord(supabase, role);
+      if (!existing) {
+        return jsonResponse(
+          { error: 'Access code must be configured before updating expiry.' },
+          400
+        );
+      }
+
+      const rawExpiresAt = typeof body?.expires_at === 'string' ? body.expires_at.trim() : '';
+      let nextExpiresAt: string | null = null;
+      if (rawExpiresAt) {
+        const dt = new Date(rawExpiresAt);
+        if (Number.isNaN(dt.getTime()) || dt.getTime() <= Date.now()) {
+          return jsonResponse(
+            { error: 'Expiry date & time must be in the future (or clear for Infinite validity).' },
+            400
+          );
+        }
+        nextExpiresAt = dt.toISOString();
+      }
+
+      const nowIso = new Date().toISOString();
+      const { error: expErr } = await supabase
+        .from('shared_access_codes')
+        .update({
+          code_expires_at: nextExpiresAt,
+          updated_at: nowIso,
+          updated_by: adminAuth.actor.userId,
+          updated_by_name: adminAuth.actor.fullName,
+        })
+        .eq('role', role);
+
+      if (expErr) {
+        return jsonResponse({ error: expErr.message || 'Failed to update expiry.' }, 500);
+      }
+
+      await supabase
+        .from('shared_access_sessions')
+        .update({ expires_at: nextExpiresAt })
+        .eq('role', role)
+        .eq('code_version', existing.code_version)
+        .is('revoked_at', null);
+
+      await supabase.from('staff_activity_logs').insert({
+        staff_user_id: adminAuth.actor.userId,
+        staff_name: adminAuth.actor.fullName,
+        staff_role: adminAuth.actor.role,
+        action: 'SET_ACCESS_CODE_EXPIRY',
+        target_type: 'shared_access_code',
+        target_id: role,
+        details: { expires_at: nextExpiresAt },
+      });
+
+      return jsonResponse({ updated: true, role, expires_at: nextExpiresAt }, 200);
     }
 
     if (action === 'toggle_access_code') {

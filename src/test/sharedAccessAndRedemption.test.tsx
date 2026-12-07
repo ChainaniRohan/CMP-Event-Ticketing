@@ -59,7 +59,7 @@ describe('Shared Access Codes, RBAC Isolation & Strict Ticket Redemption', () =>
           role: 'front_office',
           app_role: 'manager',
           session_token: 'fo_opaque_session_999',
-          expires_at: new Date(Date.now() + 3600_000).toISOString(),
+          expires_at: null,
           actor: {
             authType: 'access_code',
             userId: null,
@@ -74,13 +74,14 @@ describe('Shared Access Codes, RBAC Isolation & Strict Ticket Redemption', () =>
 
     await authService.verifyAndStoreAccessCode('front_office', 'MY-RAW-FO-CODE');
 
-    expect(window.sessionStorage.getItem('cmp_staff_shared_session_v1')).toContain(
+    expect(window.localStorage.getItem('cmp_staff_shared_session_v1')).toContain(
       'fo_opaque_session_999'
     );
-    expect(window.sessionStorage.getItem('cmp_staff_shared_session_v1')).not.toContain(
+    expect(window.localStorage.getItem('cmp_staff_shared_session_v1')).not.toContain(
       'MY-RAW-FO-CODE'
     );
-    expect(window.localStorage.getItem('cmp_staff_shared_session_v1')).toBeNull();
+    expect(window.sessionStorage.getItem('cmp_staff_shared_session_v1')).toBeNull();
+    expect(JSON.parse(window.localStorage.getItem('cmp_staff_shared_session_v1') || '{}').expiresAt).toBeNull();
     expect(authService.getCurrentActor()?.role).toBe('manager');
 
     // Subsequent API call sends x-staff-session and clears local session when rotated/revoked (401)

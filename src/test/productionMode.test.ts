@@ -6,6 +6,7 @@ describe('Production Mode fail-loud behavior', () => {
     vi.resetModules();
     vi.restoreAllMocks();
     window.sessionStorage.clear();
+    window.localStorage.clear();
   });
 
   it('throws explicit errors in Production Mode instead of silently falling back to Demo Mode', async () => {
@@ -41,7 +42,7 @@ describe('Production Mode fail-loud behavior', () => {
           role: 'front_office',
           app_role: 'manager',
           session_token: 'fo_mock_token_123',
-          expires_at: new Date(Date.now() + 3600_000).toISOString(),
+          expires_at: null,
         }),
         {
           status: 200,
@@ -52,8 +53,11 @@ describe('Production Mode fail-loud behavior', () => {
 
     await authService.verifyAndStoreAccessCode('front_office', 'FO-SECRET');
     expect(authService.isRoleUnlocked('front_office')).toBe(true);
-    // Must store opaque token, never the raw access code
-    expect(window.sessionStorage.getItem('cmp_staff_shared_session_v1')).not.toContain('FO-SECRET');
+    // Must store opaque token with infinite null expiry by default, never the raw access code
+    const storedRaw = window.localStorage.getItem('cmp_staff_shared_session_v1');
+    expect(storedRaw).toContain('fo_mock_token_123');
+    expect(storedRaw).not.toContain('FO-SECRET');
+    expect(JSON.parse(storedRaw || '{}').expiresAt).toBeNull();
 
     // Simulate backend 500 failure on create-booking -> must throw, NOT create a demo booking
     fetchMock.mockResolvedValueOnce(

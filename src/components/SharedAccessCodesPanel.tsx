@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   Briefcase,
   CheckCircle2,
+  Clock,
   Eye,
   EyeOff,
+  Infinity as InfinityIcon,
   KeyRound,
   Loader2,
   Power,
@@ -21,15 +23,30 @@ interface AccessCodeStatusItem {
   is_configured: boolean;
   is_enabled: boolean;
   code_version: number;
+  expires_at: string | null;
   updated_at: string | null;
   updated_by_name: string | null;
   active_sessions: number;
+}
+
+function toLocalDateTimeInput(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
 }
 
 export function SharedAccessCodesPanel() {
   const [items, setItems] = useState<AccessCodeStatusItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [draftCodes, setDraftCodes] = useState<Record<StaffRole, string>>({
+    front_office: '',
+    gate_scanner: '',
+  });
+  const [draftExpiry, setDraftExpiry] = useState<Record<StaffRole, string>>({
     front_office: '',
     gate_scanner: '',
   });
@@ -46,6 +63,14 @@ export function SharedAccessCodesPanel() {
     try {
       const list = await authService.listSharedAccessCodes();
       setItems(list);
+      setDraftExpiry({
+        front_office: toLocalDateTimeInput(
+          list.find((i) => i.role === 'front_office')?.expires_at ?? null
+        ),
+        gate_scanner: toLocalDateTimeInput(
+          list.find((i) => i.role === 'gate_scanner')?.expires_at ?? null
+        ),
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load shared access code settings.');
     } finally {
@@ -68,16 +93,42 @@ export function SharedAccessCodesPanel() {
       return;
     }
 
+    const expiryRaw = (draftExpiry[role] ?? '').trim();
+    const expiryIso = expiryRaw ? new Date(expiryRaw).toISOString() : null;
+
     setBusyRole(role);
     try {
-      const res = await authService.rotateSharedAccessCode(role, nextCode);
+      const res = await authService.rotateSharedAccessCode(role, nextCode, expiryIso);
       setDraftCodes((prev) => ({ ...prev, [role]: '' }));
       setSuccess(
-        `${role === 'front_office' ? 'Front Office' : 'Gate Scanner'} access code rotated to v${res.code_version}. ${res.revoked_sessions} previous desk session(s) signed out.`
+        `${role === 'front_office' ? 'Front Office' : 'Gate Scanner'} access code rotated to v${res.code_version} (${
+          res.expires_at ? `expires ${formatDateTime(res.expires_at)}` : 'Never Expires / Infinite'
+        }). ${res.revoked_sessions} previous desk session(s) signed out.`
       );
       await loadStatuses();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to rotate shared access code.');
+    } finally {
+      setBusyRole(null);
+    }
+  };
+
+  const handleSaveExpiry = async (role: StaffRole, clearToInfinite = false) => {
+    setError(null);
+    setSuccess(null);
+    setBusyRole(role);
+    try {
+      const raw = clearToInfinite ? '' : (draftExpiry[role] ?? '').trim();
+      const nextIso = raw ? new Date(raw).toISOString() : null;
+      await authService.setSharedAccessCodeExpiry(role, nextIso);
+      setSuccess(
+        nextIso
+          ? `${role === 'front_office' ? 'Front Office' : 'Gate Scanner'} expiry updated to ${formatDateTime(nextIso)}.`
+          : `${role === 'front_office' ? 'Front Office' : 'Gate Scanner'} shared code set to Never Expires (Infinite).`
+      );
+      await loadStatuses();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update access code expiry.');
     } finally {
       setBusyRole(null);
     }
@@ -112,7 +163,7 @@ export function SharedAccessCodesPanel() {
               Shared Desk Access Codes
             </h3>
             <p className="text-xs text-charcoal-muted">
-              Rotate or disable Front Office &amp; Gate Scanner shared codes. Rotating immediately revokes older active desk sessions.
+              Default validity is Infinite (never expires). Optionally configure an expiry time or rotate codes anytime.
             </p>
           </div>
         </div>
@@ -151,6 +202,8 @@ export function SharedAccessCodesPanel() {
           {items.map((item) => {
             const isFrontOffice = item.role === 'front_office';
             const isBusy = busyRole === item.role;
+            const isExpired =
+              Boolean(item.expires_at) && new Date(item.expires_at as string).getTime() <= Date.now();
             return (
               <div
                 key={item.role}
@@ -168,19 +221,34 @@ export function SharedAccessCodesPanel() {
                         {item.label}
                       </h4>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                          item.is_configured && item.is_enabled
+                          item.is_configured && item.is_enabled && !isExpired
                             ? 'bg-emerald-50 text-emerald-700'
                             : 'bg-rose-100 text-rose-800'
                         }`}
                       >
                         {!item.is_configured
                           ? 'Not Configured'
+                          : isExpired
+                          ? 'Expired'
                           : item.is_enabled
                           ? 'Enabled'
                           : 'Disabled'}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                        {item.expires_at ? (
+                          <>
+                            <Clock className="h-3 w-3" />
+                            <span>Expires {formatDateTime(item.expires_at)}</span>
+                          </>
+                        ) : (
+                          <>
+                            <InfinityIcon className="h-3 w-3" />
+                            <span>Infinite (No Expiry)</span>
+                          </>
+                        )}
                       </span>
                       {item.is_configured && (
                         <span className="rounded-full bg-champagne-muted px-2 py-0.5 text-[11px] font-bold text-burgundy-dark">
@@ -208,6 +276,50 @@ export function SharedAccessCodesPanel() {
                     )}
                   </div>
                 </div>
+
+                {/* Optional Expiry Controls (Infinite by default) */}
+                {item.is_configured && (
+                  <div className="space-y-2 rounded-xl border border-stone-200 bg-white p-3">
+                    <label
+                      htmlFor={`expiry-code-${item.role}`}
+                      className="block text-[11px] font-bold uppercase tracking-wider text-charcoal-muted"
+                    >
+                      Optional Expiry Time (Leave empty for Infinite)
+                    </label>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <input
+                        id={`expiry-code-${item.role}`}
+                        type="datetime-local"
+                        value={draftExpiry[item.role]}
+                        onChange={(e) =>
+                          setDraftExpiry((prev) => ({ ...prev, [item.role]: e.target.value }))
+                        }
+                        className="cmp-input flex-1 py-1.5 text-xs"
+                        disabled={isBusy}
+                      />
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleSaveExpiry(item.role, false)}
+                        className="cmp-btn-secondary whitespace-nowrap px-3 py-1.5 text-xs"
+                      >
+                        <Clock className="h-3.5 w-3.5" />
+                        <span>Save Expiry</span>
+                      </button>
+                      {item.expires_at && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleSaveExpiry(item.role, true)}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                        >
+                          <InfinityIcon className="h-3.5 w-3.5" />
+                          <span>Make Infinite</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 <form onSubmit={(e) => void handleRotate(e, item.role)} className="space-y-2.5">
                   <label

@@ -4,7 +4,7 @@
 
 @layer base {
   html {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    font-family: 'Plus Jakarta Sans', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
     background-color: #FAF8F4;
     color: #202020;
     scroll-behavior: smooth;
@@ -53,6 +53,8 @@
     margin: 0 auto !important;
     max-width: 520px !important;
     page-break-inside: avoid;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 }
 

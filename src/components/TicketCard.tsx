@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   Clock,
   Download,
@@ -311,9 +312,37 @@ export function TicketCard({
             />
           </div>
 
+          <div
+            data-testid="one-time-entry-warning"
+            className="mx-auto mt-5 max-w-md rounded-2xl border-2 border-amber-400 bg-amber-50/95 px-4 py-3.5 text-left text-charcoal shadow-md"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <div className="space-y-2.5 text-xs leading-relaxed sm:text-[13px]">
+                <div>
+                  <p className="font-extrabold uppercase tracking-wide text-amber-950">
+                    {EVENT_CONFIG.oneTimeEntryNotice.englishTitle}
+                  </p>
+                  <p className="mt-0.5 font-medium text-stone-800">
+                    {EVENT_CONFIG.oneTimeEntryNotice.englishBody}
+                  </p>
+                </div>
+
+                <div className="border-t border-amber-300/80 pt-2" lang="hi">
+                  <p className="font-extrabold tracking-wide text-amber-950">
+                    {EVENT_CONFIG.oneTimeEntryNotice.hindiTitle}
+                  </p>
+                  <p className="mt-0.5 font-medium text-stone-800">
+                    {EVENT_CONFIG.oneTimeEntryNotice.hindiBody}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <p
             data-testid="gate-entry-instruction"
-            className="mx-auto mt-5 max-w-md rounded-xl border border-champagne/40 bg-black/45 px-4 py-3 text-xs font-semibold leading-relaxed text-warmwhite sm:text-sm"
+            className="mx-auto mt-4 max-w-md rounded-xl border border-champagne/40 bg-black/45 px-4 py-3 text-xs font-semibold leading-relaxed text-warmwhite sm:text-sm"
           >
             {EVENT_CONFIG.gateInstruction}
           </p>

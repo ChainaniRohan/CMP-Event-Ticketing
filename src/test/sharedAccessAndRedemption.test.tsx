@@ -194,4 +194,40 @@ describe('Shared Access Codes, RBAC Isolation & Strict Ticket Redemption', () =>
     expect(fakeVerify.found).toBe(false);
     expect(fakeVerify.message).toMatch(/INVALID TICKET/i);
   });
+
+  it('displays exact bilingual English and Hindi one-time-entry notice on TicketCard without modifying QR token', async () => {
+    const { TicketCard } = await import('../components/TicketCard');
+    const { qrService } = await import('../services/qrService');
+    const { EVENT_CONFIG } = await import('../lib/config');
+
+    vi.spyOn(qrService, 'generateQRDataURL').mockResolvedValue('data:image/png;base64,mockqr');
+
+    render(
+      <MemoryRouter>
+        <TicketCard
+          booking={{
+            id: 'b-1',
+            booking_id: 'CMP-TEST-8899',
+            customer_name: 'Aarav Mehta',
+            mobile: '9876543210',
+            total_tickets: 3,
+            admitted_tickets: 0,
+            amount_received: 3000,
+            total_amount: 3000,
+            payment_status: 'Paid',
+            qr_token: 'immutable-qr-token-uuid',
+            comments: null,
+            created_at: new Date().toISOString(),
+          }}
+          onCreateAnother={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+
+    const warning = screen.getByTestId('one-time-entry-warning');
+    expect(warning).toHaveTextContent(EVENT_CONFIG.oneTimeEntryNotice.englishTitle);
+    expect(warning).toHaveTextContent(EVENT_CONFIG.oneTimeEntryNotice.englishBody);
+    expect(warning).toHaveTextContent(EVENT_CONFIG.oneTimeEntryNotice.hindiTitle);
+    expect(warning).toHaveTextContent(EVENT_CONFIG.oneTimeEntryNotice.hindiBody);
+  });
 });

@@ -30,6 +30,30 @@ function roundRectPath(
   ctx.closePath();
 }
 
+function wrapLeftTextLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const words = text.split(/\s+/);
+  const lines: string[] = [];
+  let line = '';
+
+  for (let i = 0; i < words.length; i++) {
+    const testLine = line ? `${line} ${words[i]}` : words[i];
+    if (ctx.measureText(testLine).width > maxWidth && line) {
+      lines.push(line);
+      line = words[i];
+    } else {
+      line = testLine;
+    }
+  }
+  if (line) {
+    lines.push(line);
+  }
+  return lines;
+}
+
 function wrapCenteredText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -313,8 +337,12 @@ export const qrService = {
     > = {},
     format: 'image/png' | 'image/jpeg' = 'image/png'
   ): Promise<string> {
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      await document.fonts.ready.catch(() => {});
+    }
+
     const width = 1080;
-    const height = 1680;
+    const height = 1960;
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
@@ -592,22 +620,102 @@ export const qrService = {
       ctx.drawImage(qrImg, qrBoxX + qrPad, qrBoxY + qrPad, qrSize, qrSize);
     }
 
+    // Bilingual English + Hindi One-Time-Entry Warning Box (immediately below QR code)
+    const warnX = cardX + 44;
+    const warnW = cardW - 88;
+    const warnPadX = 28;
+    const warnTextMaxW = warnW - warnPadX * 2;
+    const enLineHeight = 26;
+    const hiLineHeight = 28;
+
+    ctx.font = '600 18px "Plus Jakarta Sans", system-ui, sans-serif';
+    const enLines = wrapLeftTextLines(
+      ctx,
+      EVENT_CONFIG.oneTimeEntryNotice.englishBody,
+      warnTextMaxW
+    );
+    ctx.font = '600 19px "Noto Sans Devanagari", "Plus Jakarta Sans", "Nirmala UI", system-ui, sans-serif';
+    const hiLines = wrapLeftTextLines(
+      ctx,
+      EVENT_CONFIG.oneTimeEntryNotice.hindiBody,
+      warnTextMaxW
+    );
+
+    const warnY = qrBoxY + qrBoxSize + 24;
+    const warnH =
+      24 + // top padding
+      22 + // EN title height
+      8 +
+      enLines.length * enLineHeight +
+      16 + // divider space
+      24 + // HI title height
+      8 +
+      hiLines.length * hiLineHeight +
+      16; // bottom padding
+
+    roundRectPath(ctx, warnX, warnY, warnW, warnH, 20);
+    ctx.fillStyle = '#FFFBEB';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#F59E0B';
+    ctx.stroke();
+
+    // Amber accent bar along left edge
+    roundRectPath(ctx, warnX, warnY, 8, warnH, 4);
+    ctx.fillStyle = '#D97706';
+    ctx.fill();
+
+    let cursorY = warnY + 36;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#78350F';
+    ctx.font = '800 18px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(EVENT_CONFIG.oneTimeEntryNotice.englishTitle, warnX + warnPadX, cursorY);
+
+    cursorY += 28;
+    ctx.fillStyle = '#1F2937';
+    ctx.font = '600 18px "Plus Jakarta Sans", system-ui, sans-serif';
+    for (const line of enLines) {
+      ctx.fillText(line, warnX + warnPadX, cursorY);
+      cursorY += enLineHeight;
+    }
+
+    const divY = cursorY - 6;
+    ctx.strokeStyle = '#FCD34D';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(warnX + warnPadX, divY);
+    ctx.lineTo(warnX + warnW - warnPadX, divY);
+    ctx.stroke();
+
+    cursorY = divY + 28;
+    ctx.fillStyle = '#78350F';
+    ctx.font = '800 18px "Plus Jakarta Sans", "Noto Sans Devanagari", "Nirmala UI", system-ui, sans-serif';
+    ctx.fillText(EVENT_CONFIG.oneTimeEntryNotice.hindiTitle, warnX + warnPadX, cursorY);
+
+    cursorY += 28;
+    ctx.fillStyle = '#1F2937';
+    ctx.font = '600 19px "Noto Sans Devanagari", "Plus Jakarta Sans", "Nirmala UI", system-ui, sans-serif';
+    for (const line of hiLines) {
+      ctx.fillText(line, warnX + warnPadX, cursorY);
+      cursorY += hiLineHeight;
+    }
+
     // Exact Gate Entry Instruction
-    const instrY = qrBoxY + qrBoxSize + 40;
+    const instrY = warnY + warnH + 38;
     ctx.textAlign = 'center';
     ctx.fillStyle = '#FAF8F4';
-    ctx.font = '600 22px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.font = '600 21px "Plus Jakarta Sans", system-ui, sans-serif';
     const lastLineY = wrapCenteredText(
       ctx,
       EVENT_CONFIG.gateInstruction,
       width / 2,
       instrY,
       cardW - 110,
-      30
+      29
     );
 
     // Bottom Hotel CM Park Branding Footer
-    const footerY = Math.max(lastLineY + 52, cardY + cardH - 54);
+    const footerY = Math.max(lastLineY + 50, cardY + cardH - 52);
     ctx.strokeStyle = 'rgba(214, 181, 109, 0.38)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();

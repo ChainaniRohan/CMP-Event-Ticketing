@@ -79,7 +79,8 @@ export const leadService = {
 
   async checkDuplicates(
     mobileNumber: string,
-    excludeLeadId?: string | null
+    excludeLeadId?: string | null,
+    options?: { throwOnError?: boolean }
   ): Promise<LeadDuplicateMatches> {
     if (!APP_CONFIG.isSupabaseConfigured) {
       return demoRepository.checkLeadDuplicates(mobileNumber, excludeLeadId);
@@ -94,6 +95,9 @@ export const leadService = {
       }
     );
     if (!res.ok) {
+      if (options?.throwOnError) {
+        throw new Error(res.data?.error || 'Unable to verify duplicate phone numbers.');
+      }
       return { other_leads: [], existing_bookings: [] };
     }
     return {

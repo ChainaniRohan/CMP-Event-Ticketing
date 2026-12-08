@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  BookUser,
   CalendarClock,
   Check,
   Copy,
@@ -21,11 +22,16 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { LeadStatusBadge } from '../components/LeadStatusBadge';
+import { BulkImportContactsModal } from '../components/BulkImportContactsModal';
 import { ContactPickerButton } from '../components/ContactPickerButton';
 import { StaffAccessGate } from '../components/StaffAccessGate';
 import { useDashboardData } from '../hooks/useDashboardData';
 import { APP_CONFIG } from '../lib/config';
 import { AccessUnauthorizedError, authService, ROLE_PERMISSIONS } from '../services/authService';
+import {
+  pickMultipleDeviceContacts,
+  type BulkPickedContact,
+} from '../services/contactPickerService';
 import { leadService } from '../services/leadService';
 import type {
   CreateOrUpdateLeadInput,
@@ -45,6 +51,11 @@ import {
   getFollowUpBucket,
   normalizeLeadMobileKey,
 } from '../utils/validation';
+import {
+  createAutoActivityPayload,
+  externalNavigation,
+  parseLeadCallActivity,
+} from '../utils/leadActivity';
 
 const LEAD_SOURCES: LeadSource[] = [
   'Walk-in',
@@ -125,6 +136,18 @@ export function LeadsPage() {
   // Copy feedback
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  // Bulk Contact Import modal & notices
+  const [showBulkModal, setShowBulkModal] = useState(false);
+  const [bulkContacts, setBulkContacts] = useState<BulkPickedContact[]>([]);
+  const [isPickingBulk, setIsPickingBulk] = useState(false);
+  const [bulkNotice, setBulkNotice] = useState<{ tone: 'info' | 'warning'; message: string } | null>(null);
+
+  // Non-blocking warning and rapid-click protection for automatic Call/WhatsApp logs
+  const [activityWarning, setActivityWarning] = useState<string | null>(null);
+  const autoActivityInFlightRef = useRef<Set<string>>(new Set());
+  const autoActivityCooldownRef = useRef<Map<string, number>>(new Map());
+  const selectedLeadIdRef = useRef<string | null>(null);
+
   // Create / Edit Modal state
   const [showFormModal, setShowFormModal] = useState(false);
   const [editingLead, setEditingLead] = useState<PotentialCustomer | null>(null);
@@ -177,6 +200,15 @@ export function LeadsPage() {
       }
     } finally {
       setIsLoading(false);
+    }
+  }, []);
+
+  const refreshLeadsSilently = useCallback(async () => {
+    try {
+      const res = await leadService.listLeads();
+      setLeadData(res);
+    } catch {
+      // Keep current list visible if background refresh fails
     }
   }, []);
 
@@ -416,6 +448,131 @@ export function LeadsPage() {
     });
   };
 
+  useEffect(() => {
+    selectedLeadIdRef.current = selectedLead?.id ?? null;
+  }, [selectedLead?.id]);
+
+  const handleBulkImportClick = async () => {
+    setBulkNotice(null);
+    setIsPickingBulk(true);
+    try {
+      const outcome = await pickMultipleDeviceContacts();
+      switch (outcome.status) {
+        case 'selected':
+          setBulkContacts(outcome.contacts);
+          setShowBulkModal(true);
+          break;
+        case 'cancelled':
+          setBulkNotice({
+            tone: 'info',
+            message: 'Bulk contact selection was cancelled.',
+          });
+          break;
+        case 'denied':
+        case 'error':
+          setBulkNotice({
+            tone: 'warning',
+            message: outcome.message,
+          });
+          break;
+        case 'unsupported':
+          setBulkNotice({
+            tone: 'info',
+            message: outcome.message,
+          });
+          break;
+      }
+    } finally {
+      setIsPickingBulk(false);
+    }
+  };
+
+  const handleInitiateCall = async (lead: PotentialCustomer) => {
+    const lockKey = `${lead.id}:call`;
+    const now = Date.now();
+    const lastLoggedAt = autoActivityCooldownRef.current.get(lockKey) ?? 0;
+
+    if (autoActivityInFlightRef.current.has(lockKey) || now - lastLoggedAt < 3000) {
+      return;
+    }
+
+    autoActivityInFlightRef.current.add(lockKey);
+    setActivityWarning(null);
+    const telHref = buildTelHref(lead.mobile_number);
+
+    try {
+      const res = await leadService.logCallInteraction(
+        createAutoActivityPayload({
+          leadId: lead.id,
+          rawPhone: lead.mobile_number,
+          channel: 'call',
+          staffRole: actor?.role ?? null,
+        })
+      );
+      autoActivityCooldownRef.current.set(lockKey, Date.now());
+      setSelectedLead((prev) => (prev?.id === lead.id ? res.lead : prev));
+      setCallHistory((prev) =>
+        selectedLeadIdRef.current === lead.id ? [res.call_entry, ...prev] : prev
+      );
+      void refreshLeadsSilently();
+    } catch {
+      setActivityWarning(
+        'Phone dialer opened, but automatic Call Initiated logging could not be saved.'
+      );
+    } finally {
+      autoActivityInFlightRef.current.delete(lockKey);
+      externalNavigation.openTel(telHref);
+    }
+  };
+
+  const handleOpenWhatsApp = async (lead: PotentialCustomer, includeGreeting = true) => {
+    const lockKey = `${lead.id}:whatsapp`;
+    const now = Date.now();
+    const lastLoggedAt = autoActivityCooldownRef.current.get(lockKey) ?? 0;
+
+    if (autoActivityInFlightRef.current.has(lockKey) || now - lastLoggedAt < 3000) {
+      return;
+    }
+
+    autoActivityInFlightRef.current.add(lockKey);
+    setActivityWarning(null);
+
+    const greeting = includeGreeting
+      ? `Hello ${lead.customer_name}, greetings from Hotel CM Park regarding ${
+          (lead.event_id ? eventNameMap.get(lead.event_id) : '') || 'our upcoming event'
+        }!`
+      : undefined;
+    const waHref = buildWhatsAppHref(lead.mobile_number, greeting);
+
+    const logPromise = leadService.logCallInteraction(
+      createAutoActivityPayload({
+        leadId: lead.id,
+        rawPhone: lead.mobile_number,
+        channel: 'whatsapp',
+        staffRole: actor?.role ?? null,
+      })
+    );
+
+    // Trigger external navigation synchronously inside user gesture to avoid popup blockers.
+    externalNavigation.openWhatsApp(waHref);
+
+    try {
+      const res = await logPromise;
+      autoActivityCooldownRef.current.set(lockKey, Date.now());
+      setSelectedLead((prev) => (prev?.id === lead.id ? res.lead : prev));
+      setCallHistory((prev) =>
+        selectedLeadIdRef.current === lead.id ? [res.call_entry, ...prev] : prev
+      );
+      void refreshLeadsSilently();
+    } catch {
+      setActivityWarning(
+        'WhatsApp opened, but automatic WhatsApp Opened logging could not be saved.'
+      );
+    } finally {
+      autoActivityInFlightRef.current.delete(lockKey);
+    }
+  };
+
   if (actor && !canManageLeads) {
     return (
       <main className="mx-auto max-w-xl px-4 py-12 text-center">
@@ -470,11 +627,67 @@ export function LeadsPage() {
           </p>
         </div>
 
-        <button type="button" onClick={openCreateModal} className="cmp-btn-primary text-sm">
-          <Plus className="h-4 w-4" />
-          <span>Add Potential Customer</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isPickingBulk}
+            onClick={() => void handleBulkImportClick()}
+            data-testid="bulk-import-contacts-btn"
+            className="cmp-btn-secondary text-sm disabled:opacity-50"
+          >
+            {isPickingBulk ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <BookUser className="h-4 w-4" />
+            )}
+            <span>Bulk Import Contacts</span>
+          </button>
+          <button type="button" onClick={openCreateModal} className="cmp-btn-primary text-sm">
+            <Plus className="h-4 w-4" />
+            <span>Add Potential Customer</span>
+          </button>
+        </div>
       </div>
+
+      {bulkNotice && (
+        <div
+          role={bulkNotice.tone === 'warning' ? 'alert' : 'status'}
+          data-testid="bulk-import-notice"
+          className={`flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium ${
+            bulkNotice.tone === 'warning'
+              ? 'border-amber-200 bg-amber-50 text-amber-950'
+              : 'border-stone-200 bg-warmwhite text-charcoal'
+          }`}
+        >
+          <span>{bulkNotice.message}</span>
+          <button
+            type="button"
+            aria-label="Dismiss bulk import notice"
+            onClick={() => setBulkNotice(null)}
+            className="rounded p-0.5 hover:bg-black/5"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {activityWarning && (
+        <div
+          role="alert"
+          data-testid="activity-log-warning"
+          className="flex items-start justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-950"
+        >
+          <span>{activityWarning}</span>
+          <button
+            type="button"
+            aria-label="Dismiss activity logging warning"
+            onClick={() => setActivityWarning(null)}
+            className="rounded p-0.5 hover:bg-black/5"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* KPI Summary Strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -692,30 +905,24 @@ export function LeadsPage() {
                           {lead.mobile_number}
                         </p>
                         <div className="mt-1.5 flex items-center gap-1.5">
-                          <a
-                            href={buildTelHref(lead.mobile_number)}
+                          <button
+                            type="button"
+                            onClick={() => void handleInitiateCall(lead)}
                             aria-label={`Call ${lead.customer_name}`}
                             className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
                           >
                             <Phone className="h-3 w-3" />
                             <span>Call</span>
-                          </a>
-                          <a
-                            href={buildWhatsAppHref(
-                              lead.mobile_number,
-                              `Hello ${lead.customer_name}, greetings from Hotel CM Park regarding ${
-                                (lead.event_id ? eventNameMap.get(lead.event_id) : '') ||
-                                'our upcoming event'
-                              }!`
-                            )}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenWhatsApp(lead, true)}
                             aria-label={`WhatsApp ${lead.customer_name}`}
                             className="inline-flex items-center gap-1 rounded-lg border border-green-200 bg-green-50 px-2 py-1 text-[11px] font-bold text-green-800 hover:bg-green-100"
                           >
                             <MessageCircle className="h-3 w-3" />
                             <span>WhatsApp</span>
-                          </a>
+                          </button>
                           <button
                             type="button"
                             onClick={() => void handleCopyPhone(lead.id, lead.mobile_number)}
@@ -840,22 +1047,24 @@ export function LeadsPage() {
                     {callCount} call(s)
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    <a
-                      href={buildTelHref(lead.mobile_number)}
+                    <button
+                      type="button"
+                      onClick={() => void handleInitiateCall(lead)}
+                      aria-label={`Call ${lead.customer_name}`}
                       className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800"
                     >
                       <Phone className="h-3.5 w-3.5" />
                       Call
-                    </a>
-                    <a
-                      href={buildWhatsAppHref(lead.mobile_number)}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenWhatsApp(lead, false)}
+                      aria-label={`WhatsApp ${lead.customer_name}`}
                       className="inline-flex items-center gap-1 rounded-lg border border-green-200 bg-green-50 px-3 py-1.5 text-xs font-bold text-green-800"
                     >
                       <MessageCircle className="h-3.5 w-3.5" />
                       WhatsApp
-                    </a>
+                    </button>
                     <button
                       type="button"
                       onClick={() => void openLeadDetail(lead)}
@@ -1244,22 +1453,22 @@ export function LeadsPage() {
                 </div>
 
                 <div className="flex flex-wrap gap-2">
-                  <a
-                    href={buildTelHref(selectedLead.mobile_number)}
+                  <button
+                    type="button"
+                    onClick={() => void handleInitiateCall(selectedLead)}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
                   >
                     <PhoneCall className="h-3.5 w-3.5" />
                     <span>Call Now</span>
-                  </a>
-                  <a
-                    href={buildWhatsAppHref(selectedLead.mobile_number)}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenWhatsApp(selectedLead, false)}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-green-600 px-3 py-2 text-xs font-bold text-white hover:bg-green-700"
                   >
                     <MessageCircle className="h-3.5 w-3.5" />
                     <span>WhatsApp</span>
-                  </a>
+                  </button>
                   <button
                     type="button"
                     disabled={Boolean(selectedLead.converted_booking_id)}
@@ -1390,30 +1599,55 @@ export function LeadsPage() {
                     No calls or interactions logged yet.
                   </p>
                 ) : (
-                  <ul className="space-y-2">
-                    {callHistory.map((item) => (
-                      <li
-                        key={item.id}
-                        className="rounded-xl border border-stone-200 bg-white px-4 py-3 text-xs"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-bold text-burgundy">
-                            {item.call_type} • {item.call_outcome}
-                          </span>
-                          <span className="text-[11px] text-charcoal-muted">
-                            {formatDateTime(item.created_at)} by {item.staff_name}
-                          </span>
-                        </div>
-                        {item.discussion_notes && (
-                          <p className="mt-1 text-charcoal">{item.discussion_notes}</p>
-                        )}
-                        {item.next_follow_up_at && (
-                          <p className="mt-1 text-[11px] font-semibold text-amber-800">
-                            Next follow-up scheduled: {formatDateTime(item.next_follow_up_at)}
-                          </p>
-                        )}
-                      </li>
-                    ))}
+                  <ul className="space-y-2" data-testid="lead-activity-timeline">
+                    {callHistory.map((item) => {
+                      const parsed = parseLeadCallActivity(item);
+                      return (
+                        <li
+                          key={item.id}
+                          className="rounded-xl border border-stone-200 bg-white px-4 py-3 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold text-burgundy">
+                                {parsed.activityLabel}
+                              </span>
+                              {parsed.isAutomatic ? (
+                                <>
+                                  <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-900">
+                                    Automatic
+                                  </span>
+                                  <span className="text-[11px] font-medium text-charcoal-muted">
+                                    • {parsed.displayOutcome}
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="font-bold text-burgundy">
+                                  • {parsed.displayOutcome}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[11px] text-charcoal-muted">
+                              {formatDateTime(item.created_at)} by {item.staff_name}
+                              {parsed.staffRole ? ` (${parsed.staffRole})` : ''}
+                            </span>
+                          </div>
+                          {parsed.isAutomatic && parsed.phone && (
+                            <p className="mt-1 font-mono text-[11px] text-charcoal-muted">
+                              Phone: {parsed.phone}
+                            </p>
+                          )}
+                          {parsed.cleanNotes && (
+                            <p className="mt-1 text-charcoal">{parsed.cleanNotes}</p>
+                          )}
+                          {item.next_follow_up_at && (
+                            <p className="mt-1 text-[11px] font-semibold text-amber-800">
+                              Next follow-up scheduled: {formatDateTime(item.next_follow_up_at)}
+                            </p>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
@@ -1421,6 +1655,19 @@ export function LeadsPage() {
           </div>
         </div>
       )}
+
+      <BulkImportContactsModal
+        isOpen={showBulkModal}
+        initialContacts={bulkContacts}
+        existingLeads={leadData?.leads ?? []}
+        bookingsByMobile={leadData?.bookings_by_mobile ?? {}}
+        events={events}
+        assignableStaff={leadData?.assignable_staff ?? []}
+        defaultEventId={events[0]?.id ?? ''}
+        defaultStaffId={actor?.userId ?? ''}
+        onClose={() => setShowBulkModal(false)}
+        onImported={refreshLeadsSilently}
+      />
     </main>
   );
 }
